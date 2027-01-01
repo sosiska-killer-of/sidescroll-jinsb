@@ -35,7 +35,7 @@ GRAVITY_PREFS = [
 ]
 
 
-ANICLOCK_VERSION = "0.1.0"
+ANICLOCK_VERSION = "0.2.0"
 ANICLOCK_PREFS = [
     {"key": "style", "title": "Animation: rainbow, bounce or pulse", "kind": "slider", "default": 0, "min": 0, "max": 2, "step": 1},
     {"key": "scale", "title": "Size (%)", "kind": "slider", "default": 100, "min": 50, "max": 200, "step": 5},
