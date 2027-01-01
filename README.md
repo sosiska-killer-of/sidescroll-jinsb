@@ -15,6 +15,8 @@ Needs an iPhone with Camera Control, iOS 27.0 to 27.2.1, and jinsb 2.4.0 or late
 
 Injection lasts until the app is closed.
 
+For Feather and other signers there is a [dylib](dylib/README.md) with the same behaviour, which needs no jinsb.
+
 ## Controls
 
 | Gesture | Action |
