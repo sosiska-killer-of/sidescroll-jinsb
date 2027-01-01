@@ -23,7 +23,7 @@ Injection lasts until the app is closed.
 | Press | Pause or play a full-screen video. If SideScroll is off: turn it on |
 | Double tap (light) or double press | Like |
 | Press and hold 0.6 s, release | Reverse direction |
-| Triple press | Off / on |
+| Triple press | Off / on. Each Inject starts it on |
 | Press, hold the second press, drag | Sensitivity |
 
 Like and pause send the app's own tap gesture for the middle of the screen, so they do what a tap there does in that app.

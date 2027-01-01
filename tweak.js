@@ -16,6 +16,7 @@
 const CONFIG = {
   click: "pause", doubleClick: "like", doubleTap: "like", longClick: "reverseDirection", tripleClick: "toggleEnabled",      // or "none"
   tapTime: 0.3, tapGap: 0.35, tapTravel: 0.02,   // a tap on the strip: how long, how far apart, how much movement
+  gap: 0.05,                                     // the strip loses the finger for a moment now and then: shorter than this it was not lifted
   clickInterval: 0.3, longPress: 0.6, sensitivityHold: 0.35, sensitivityDrag: 0.035, sensitivityMin: 0.01, sensitivityMax: 2.5,
 };
 const SPEED = 1.6;                               // visible heights per full stroke of the strip (a full stroke is roughly 0.8)
@@ -27,12 +28,12 @@ function pageThreshold(sensitivity) {            // page turns stay within one s
 
 // ---------------- what the finger does (Input.swift) ----------------
 class StripInput {
-  constructor() { this.contact = 0; this.last = null; this.pressed = false; this.stale = false; }
+  constructor() { this.contact = 0; this.last = null; this.pressed = false; this.stale = false; this.landed = false; }
   lift(phase) { const was = this.last; this.last = null; return was ? [{ phase, contact: this.contact }] : []; }
   beginPress() { this.pressed = true; return this.lift("cancelled"); }
   endPress() { if (!this.pressed) return false; this.pressed = false; this.last = null; this.stale = true; return true; }
   // The description of a HID event -> [{ phase, contact, delta, fresh }]. delta: previous minus current position.
-  // fresh: the finger came down for this; what is left of it after a press is no tap.
+  // fresh: the finger came down for this; what is left of it after a press is no tap. landed: iOS said that a touch began.
   receive(description) {
     const found = {};
     for (const line of description.split(/[\r\n]+/)) {       // exact keys of the event itself, never of a nested one
@@ -43,13 +44,15 @@ class StripInput {
     const phase = found["Phase:"], touch = found["Touch:"], y = Number(found["NormalizedPositionY:"]);
     const time = /^\d+$/.test(found["Timestamp:"] || "") ? Number(found["Timestamp:"]) : null;
     if (time !== null && this.last && this.last.time !== null && time < this.last.time) return [];
+    if (phase === "Began") this.landed = true;
     if (phase === "Ended" || (phase === "Changed" && touch === "0")) { this.stale = false; return this.lift("ended"); }
     if ((phase !== "Began" && phase !== "Changed") || touch !== "1" || !Number.isFinite(y) || Math.abs(y) > 1) return this.lift("cancelled");
-    const before = this.last;
+    const before = this.last, landed = this.landed;
+    this.landed = false;
     if (phase === "Began" || !before) {
       const events = this.lift("cancelled");
       this.last = { y, time };
-      events.push({ phase: "began", contact: ++this.contact, fresh: !this.stale });
+      events.push({ phase: "began", contact: ++this.contact, fresh: !this.stale, landed });
       return events;
     }
     this.last = { y, time };
@@ -115,7 +118,9 @@ function sideScroll(engine) {
     if (!hid.on) { C("IOHIDEventSystemClientScheduleWithRunLoop", hid.client, hid.loop, hid.mode.p); hid.on = true; }
   }
   function stopStrip() { if (hid && hid.on) { hid.on = false; C("IOHIDEventSystemClientUnscheduleWithRunLoop", hid.client, hid.loop, hid.mode.p); } }
+  let seen = 0, strip = 0, trace = [];           // for the log: HID events, those of the strip, and the first of them
   function stripEvent(pointer) {
+    seen++;
     if (state !== "running") return;
     const event = typeof pointer === "number" ? BigInt(pointer) : pointer ? pointer.p : 0n;
     if (!event || (C("IOHIDEventGetType", event) & 0xffffffffn) !== 42n) return;       // 42: TouchSensitiveButton
@@ -123,6 +128,7 @@ function sideScroll(engine) {
     if (!description) return;
     let text;
     try { text = engine.nativeAt(description); } finally { C("CFRelease", description); }
+    if (++strip <= 40) { const f = k => (new RegExp("^\\s*" + k + ":\\s*(\\S+)", "m").exec(String(text)) || [])[1]; trace.push([f("Phase"), f("Touch"), f("NormalizedPositionY")].join("/")); if (strip % 20 === 0) log("strip: " + trace.splice(0).join(" ")); }
     for (const e of input.receive(String(text))) {
       if (!input.pressed) finger(e);
       else if (e.phase === "moved") adjustSensitivity(e);
@@ -135,7 +141,7 @@ function sideScroll(engine) {
   let interaction = null;
   function pressEvent(phase) {
     if (state !== "running") return;
-    if (phase === 0) { input.beginPress().forEach(finger); lastTap = 0; press("began"); }
+    if (phase === 0) { input.beginPress(); breakOff(); lastTap = 0; if (!strip) log("press, but nothing from the strip yet; HID events: " + seen); press("began"); }
     else if (phase === 1) { if (input.endPress()) press("ended"); }
     else if (input.endPress()) press("cancelled");
   }
@@ -279,37 +285,50 @@ function sideScroll(engine) {
   function savedSensitivity(m) { const own = defaults.doubleForKey_(KEY + "sensitivity." + m), old = defaults.doubleForKey_(KEY + "sensitivity"); return inRange(own) ? own : inRange(old) ? old : 1; }
   const modeNow = () => pref("pages") ? "page" : "scroll";
   let mode = modeNow();
-  let paused = defaults.boolForKey_(KEY + "paused"), inverted = defaults.boolForKey_(KEY + "inverted");
+  let paused = false, inverted = defaults.boolForKey_(KEY + "inverted");
   const sensitivity = { scroll: savedSensitivity("scroll"), page: savedSensitivity("page") };
   const turner = new PageTurner(pageThreshold(sensitivity.page)), clicks = new ClickSequence();
   let clickTurn = 0, lastTap = 0, drag = null;   // drag: the finger that is on the strip
 
   function finger(e) {
-    if (e.phase === "began") { const caught = stopGlide(); drag = { contact: e.contact, since: seconds(), tap: e.fresh && !caught, way: 0, target: undefined, held: null }; return; }
     const d = drag;
+    if (e.phase === "began") {
+      if (d && d.lifted) {                       // back after a moment: the same swipe goes on. Else the last one is over now
+        if (!e.landed || seconds() - d.lifted.at < CONFIG.gap / 2) { d.contact = e.contact; d.lifted = null; d.gaps++; return; }
+        finish(d);
+      }
+      const caught = stopGlide();
+      drag = { id: e.contact, contact: e.contact, since: seconds(), tap: e.fresh && !caught, way: 0, gaps: 0, target: undefined, held: null, lifted: null };
+      return;
+    }
     if (!d || d.contact !== e.contact) return;
     if (e.phase === "moved") { d.way += Math.abs(e.delta); if (!paused && window) swipe(d, inverted ? -e.delta : e.delta); return; }
-    drag = null;
-    if (d.held) release(d.held, e.phase === "ended");
-    else if (e.phase === "ended" && d.tap && d.way <= CONFIG.tapTravel && seconds() - d.since <= CONFIG.tapTime) tapped();
+    const lifted = d.lifted = { at: seconds(), speed: d.held ? speedOf(d.held.track) : 0 };
+    after(CONFIG.gap, () => { if (drag === d && d.lifted === lifted) finish(d); });
   }
-  function tapped() {
-    const now = seconds(), second = now - lastTap <= CONFIG.tapGap;
-    lastTap = second ? 0 : now;
+  function finish(d) {                           // the finger is off the strip
+    if (drag === d) drag = null;
+    const { at, speed } = d.lifted;
+    if (d.held) release(d.held, speed, at, d.gaps);
+    else if (d.tap && d.way <= CONFIG.tapTravel && at - d.since <= CONFIG.tapTime) tapped(d.since);
+  }
+  function breakOff() { const d = drag; drag = null; if (d && d.held) release(d.held, 0, seconds(), d.gaps); }       // a press, or the end of listening
+  function tapped(at) {                          // at: when it came down
+    const second = at - lastTap <= CONFIG.tapGap;
+    lastTap = second ? 0 : at;
     if (second && !paused) perform(CONFIG.doubleTap);
   }
   function swipe(d, by) {
-    if (mode === "page") { const turn = turner.consume(d.contact, by); if (turn) turnPage(turn, findTarget(window)); return; }
+    if (mode === "page") { const turn = turner.consume(d.id, by); if (turn) turnPage(turn, findTarget(window)); return; }
     if (d.way <= CONFIG.tapTravel && !d.held) { d.late = (d.late || 0) + by; return; }       // may still be a tap
     if (d.late) { by += d.late; d.late = 0; }
-    if (d.target === undefined || (d.target && !d.target.view.window())) { d.target = findTarget(window); d.held = d.target ? grab(d.target) : null; }
+    if (d.target === undefined || (d.target && !d.target.view.window())) { d.target = findTarget(window) || lately(); d.held = d.target ? grab(d.target) : null; if (!d.target) log("nothing to scroll: " + underMiddle().slice(0, 12).map(nameOf).join(" < ")); }
     if (d.held) follow(d.held, by * SPEED * sensitivity.scroll);
-    else { const turn = turner.consume(d.contact, by); if (turn) turnPage(turn, null); }        // page-curl readers have no scroll view
+    else { const turn = turner.consume(d.id, by); if (turn) turnPage(turn, null); }        // page-curl readers have no scroll view
   }
   function cancelInput() {
     input.endPress(); input.lift(); input.stale = false; cancelClicks(); lastTap = 0;
-    const d = drag; drag = null;
-    safely("glide", () => { stopGlide(); if (d && d.held) release(d.held, false); });
+    safely("glide", () => { stopGlide(); breakOff(); });
   }
   function turnPage(direction, target) {
     if (target) return pageBy(target, direction);
@@ -332,7 +351,7 @@ function sideScroll(engine) {
     const text = sensitivityText(adjusted(distance));
     if (text !== shown) toast(text);
   }
-  function setPaused(value) { paused = value; defaults.setBool_forKey_(value, KEY + "paused"); toast(value ? "SideScroll off" : "SideScroll on"); }
+  function setPaused(value) { paused = value; toast(value ? "SideScroll off" : "SideScroll on"); }
   function perform(action) {
     if (!action || action === "none") return;
     if (action.save !== undefined) {
@@ -389,13 +408,17 @@ function sideScroll(engine) {
   // ---------------- the page under the finger ----------------
   // A scroll view tells its delegate what a finger does; snapping feeds (Reels, TikTok) choose their next video and start it from that.
   let glide = null, settling = null;             // glide: the page goes on by itself; settling: it goes to a place iOS animates to
+  let latest = null;                             // some feeds do not want to be scrolled while they go to the next video: that does not end a second swipe
+  function lately() { const l = latest; return l && seconds() - l.at < 1.5 && same(l.target.view.window(), window) ? l.target : null; }
   function grab({ view, vertical }) {
+    latest = { target: { view, vertical }, at: seconds() }; pausedBy = null;
     const m = measure(view), all = visibleLength(m, vertical), full = vertical ? m.h : m.w;
     let page = view.isPagingEnabled() ? full : 0;
-    if (!page && responds(view, "visibleCells")) {           // a feed with one video for each screen snaps, too
+    if (!page) safely("cells", () => {           // a feed with one video for each screen snaps, too
+      if (!responds(view, "visibleCells")) return;
       const cell = view.visibleCells()[0], [, , w, h] = cell ? cell.bounds() : [0, 0, 0, 0], size = vertical ? h : w;
       if (size >= all * 0.9 && size <= full * 1.05) page = size;
-    }
+    });
     const edge = vertical ? -m.top : -m.left, at = along(m, vertical), from = page ? Math.round((at - edge) / page) * page + edge : at;
     tell(view.delegate(), "scrollViewWillBeginDragging:", view);
     return { view, vertical, page, from, track: [[seconds(), at]] };
@@ -407,31 +430,35 @@ function sideScroll(engine) {
     const offset = clamped(m, vertical, [m.x, m.y], to - at);
     view.setContentOffset_animated_(offset, false);
     track.push([seconds(), offset[vertical ? 1 : 0]]);
-    if (track.length > 12) track.shift();
+    if (track.length > 40) track.splice(1, 1);   // (the first one is where it began)
   }
   function speedOf(track) {                      // points per millisecond, as iOS counts it; 0 if the finger rested before it was lifted
     const now = seconds(), recent = track.filter(([t]) => now - t <= 0.12), first = recent[0], last = recent[recent.length - 1];
     if (recent.length < 2 || now - last[0] > 0.08) return 0;
     return clamp((last[1] - first[1]) / Math.max(8, (last[0] - first[0]) * 1000), -5, 5);
   }
-  function release(held, lifted) {
+  let told = 0;
+  function release(held, speed, since, gaps) {
     const { view, vertical, page, from, track } = held;
+    latest = { target: { view, vertical }, at: seconds() };
     if (!view.window()) return;
-    const m = measure(view), delegate = view.delegate(), speed = lifted ? speedOf(track) : 0, at = along(m, vertical), rate = clamp(view.decelerationRate() || 0.998, 0.9, 0.9995);
+    const m = measure(view), delegate = view.delegate(), at = along(m, vertical), rate = clamp(safely("rate", () => view.decelerationRate()) || 0.998, 0.9, 0.9995);
     const moved = at - from, way = Math.abs(speed) > 0.15 ? Math.sign(speed) : Math.abs(moved) > page * 0.3 ? Math.sign(moved) : 0;
     const to = page ? from + way * page : at + speed * rate / (1 - rate), wish = clamped(m, vertical, [m.x, m.y], to - at);
     let offset = wish, snaps = page > 0;
-    if (responds(delegate, ENDING)) {
+    safely("delegate", () => {
+      if (!responds(delegate, ENDING)) return;
       const target = pointInMemory(wish);
       delegate.call(ENDING, view, vertical ? [0, speed] : [speed, 0], target.at);
       const chosen = target.read();
       if (chosen.every(Number.isFinite) && Math.abs(chosen[0] - wish[0]) + Math.abs(chosen[1] - wish[1]) > 1) { offset = clamped(measure(view), vertical, chosen, 0); snaps = true; }
-    }
+    });
     const left = offset[vertical ? 1 : 0] - at, goes = snaps || Math.abs(left) > 0.5;       // (a video that is there already is told, too: that starts it)
+    if (told++ < 30) log("swipe: " + nameOf(view) + (page ? " page " + Math.round(page) : "") + ", " + Math.round(track[0][1]) + " -> " + Math.round(at) + " -> " + Math.round(offset[vertical ? 1 : 0]) + ", speed " + speed.toFixed(2) + ", gaps " + gaps);
     tell(delegate, "scrollViewDidEndDragging:willDecelerate:", view, goes);
     if (!goes) return;
     tell(delegate, "scrollViewWillBeginDecelerating:", view);
-    if (snaps) settle(view, offset); else startGlide(view, vertical, left, rate);
+    if (snaps) settle(view, offset); else startGlide(view, vertical, left, rate, since);
   }
   function settle(view, offset) {                // about 0.3 s; the end is told once it is there
     const mine = settling = { view };
@@ -439,9 +466,9 @@ function sideScroll(engine) {
     after(0.4, () => { if (settling === mine) { settling = null; endDeceleration(view); } });
   }
   const endDeceleration = view => { if (view.window()) tell(view.delegate(), "scrollViewDidEndDecelerating:", view); };
-  function startGlide(view, vertical, left, rate) {
+  function startGlide(view, vertical, left, rate, since) {
     const link = cls("CADisplayLink").displayLinkWithTarget_selector_(listener, "sideScrollFrame:");
-    glide = { view, vertical, left, rate, since: seconds(), done: 0, link };
+    glide = { view, vertical, left, rate, since, done: 0, link };
     link.addToRunLoop_forMode_(cls("NSRunLoop").mainRunLoop(), "kCFRunLoopCommonModes");
   }
   function glideFrame() {
@@ -463,7 +490,7 @@ function sideScroll(engine) {
   }
 
   const ENDING = "scrollViewWillEndDragging:withVelocity:targetContentOffset:";
-  const tell = (delegate, selector, ...args) => { if (responds(delegate, selector)) delegate.call(selector, ...args); };
+  const tell = (delegate, selector, ...args) => safely(selector, () => { if (responds(delegate, selector)) delegate.call(selector, ...args); });      // (what the app makes of it must not stop the page)
   function pointInMemory(point) {                // a CGPoint a delegate can change
     const memory = cls("NSMutableData").dataWithLength_(16), Value = cls("NSValue");
     Value.valueWithCGPoint_(point).call("getValue:size:", memory.mutableBytes(), 16);
@@ -531,8 +558,8 @@ function sideScroll(engine) {
     return sent;
   }
   function tapMiddle(taps, chain) {
-    for (const g of tapGestures(chain, taps)) if (safely("tap", () => fire(g))) { log((taps === 2 ? "like: " : "pause: ") + nameOf(g) + " on " + nameOf(g.view())); return true; }
-    return false;
+    for (const g of tapGestures(chain, taps)) if (safely("tap", () => fire(g))) { log((taps === 2 ? "like: " : "pause: ") + nameOf(g) + " on " + nameOf(g.view())); return g; }
+    return null;
   }
   function report(what, chain) {                 // for the log: what is there instead
     const all = []; for (const v of chain) for (const g of v.gestureRecognizers() || []) all.push(nameOf(g) + "@" + nameOf(v));
@@ -547,9 +574,20 @@ function sideScroll(engine) {
     }
     report("like", chain); toast("Nothing to like here");
   }
+  // While a video is paused, apps show something else in its middle: a play button, or a layer of their own. A finger would
+  // press that, so this does, too. If there is nothing to press, the gesture that has paused it gets another tap.
+  let pausedBy = null;
   function pauseVideo() {
-    const chain = underMiddle();
-    if (fillsScreen(chain) && tapMiddle(1, chain)) return;
+    const chain = underMiddle(), H = window.bounds()[3], before = pausedBy && same(safely("paused", () => pausedBy.view().window()), window) ? pausedBy : null;
+    pausedBy = null;
+    if (before || fillsScreen(chain)) {
+      const button = chain.find(v => v.isKindOfClass_(cls("UIControl")) && v.isEnabled() && v.bounds()[3] < H * 0.5 && v.allTargets().allObjects().length);
+      const gesture = tapGestures(chain, 1)[0];
+      if (button && !(gesture && chain.indexOf(button) > chain.findIndex(v => same(v, gesture.view()))) && safely("button", () => { button.sendActionsForControlEvents_(64); return true; })) return log("pause: " + nameOf(button));
+      const fired = tapMiddle(1, chain);
+      if (fired) { if (!before) pausedBy = fired; return; }
+      if (before && safely("tap", () => fire(before))) return log("pause: again " + nameOf(before) + " on " + nameOf(before.view()));
+    }
     report("pause", chain); toast("Nothing to pause here");
   }
 

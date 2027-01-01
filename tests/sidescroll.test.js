@@ -46,7 +46,7 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
   // iOS
   define("UIApplication", { sharedApplication: () => application });
   define("NSBundle", { bundleWithPath_: () => object(["NSBundle"], { load: () => true }), mainBundle: () => object(["NSBundle"], { bundleIdentifier: () => bundle, objectForInfoDictionaryKey_: () => plist }) });
-  for (const n of ["UIWindowScene", "UINavigationController", "UITabBarController", "UIPageViewController", "UIScrollView", "_UIPhysicalButtonInteraction", "UICollectionViewCell", "UITableViewCell", "UITapGestureRecognizer"]) define(n);
+  for (const n of ["UIWindowScene", "UINavigationController", "UITabBarController", "UIPageViewController", "UIScrollView", "_UIPhysicalButtonInteraction", "UICollectionViewCell", "UITableViewCell", "UITapGestureRecognizer", "UIControl"]) define(n);
   define("NSRunLoop", { mainRunLoop: () => object(["NSRunLoop"]) });
   define("CADisplayLink", { displayLinkWithTarget_selector_: (o, sel) => { let stop = null; return object(["CADisplayLink"], { addToRunLoop_forMode_: () => { stop = timer(1 / 60, () => made.SideScrollListener[sel][1](null, null, null), true); }, invalidate: () => stop() }); } });
   define("NSUserDefaults", { standardUserDefaults: () => object(["NSUserDefaults"], { doubleForKey_: k => w.defaults[k] || 0, boolForKey_: k => !!w.defaults[k], stringForKey_: k => w.defaults[k] || null, setBool_forKey_: (v, k) => { w.defaults[k] = v; }, setDouble_forKey_: (v, k) => { w.defaults[k] = v; }, setObject_forKey_: (v, k) => { w.defaults[k] = v; } }) });
@@ -92,13 +92,14 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
 
   w.pass = s => { const end = w.now + s; for (let n = 0; n < 1000; n++) { const t = tweak.active && w.timers.filter(t => t.at <= end + 1e-9).sort((a, b) => a.at - b.at)[0]; if (!t) break; w.now = Math.max(w.now, t.at); if (t.repeat) t.at += t.s; else w.timers = w.timers.filter(x => x !== t); t.fn(); } w.now = end; };
   w.hid = (y, phase = "Changed", touch = 1) => { w.description = `EventType: TouchSensitiveButton\nPhase:   ${phase}\nNormalizedPositionX: nan\nNormalizedPositionY: ${y}\nTouch: ${touch}\nChildEvents:\n  Phase: Ended\n  Touch: 0`; made.SideScrollListener["sideScrollService:event:"][1](null, null, 0, 1234); };
-  w.stroke = (from, to, rest = 0.2) => { w.hid(from, "Began"); w.hid(to); w.pass(rest); w.hid("nan", "Changed", 0); };      // the finger rests before it is lifted
-  w.flick = (from, to) => { w.hid(from, "Began"); for (let i = 1; i <= 5; i++) { w.pass(0.016); w.hid(from + (to - from) * i / 5); } w.hid("nan", "Changed", 0); };
-  w.tap = () => { w.hid("0.1", "Began", 0); w.hid(0.1); w.pass(0.05); w.hid("nan", "Changed", 0); };
+  w.stroke = (from, to, rest = 0.2) => { w.hid(from, "Began"); w.hid(to); w.pass(rest); w.hid("nan", "Changed", 0); w.pass(0.06); };      // the finger rests before it is lifted
+  w.flick = (from, to) => { w.hid(from, "Began"); for (let i = 1; i <= 5; i++) { w.pass(0.016); w.hid(from + (to - from) * i / 5); } w.hid("nan", "Changed", 0); w.pass(0.06); };
+  w.tap = () => { w.hid("0.1", "Began", 0); w.hid(0.1); w.pass(0.05); w.hid("nan", "Changed", 0); w.pass(0.06); };
   w.down = () => w.pressBlock(object(["AVCaptureEvent"], { phase: () => 0 })); w.up = () => w.pressBlock(object(["AVCaptureEvent"], { phase: () => 1 }));
   w.click = (held = 0.05) => { w.down(); w.pass(held); w.up(); };
   w.note = n => made.SideScrollListener[w.notes[n]]?.[1](null, null, null);
   w.turn = on => { tweak.active = on; tweak.onSwitch.forEach(f => f(on)); };
+  w.cover = (kind, frame) => view(kind, frame, { isEnabled: () => true, allTargets: () => set([1]), sendActionsForControlEvents_: n => w.calls.push("button " + n) });
   w.S = S; return w;
 }
 const ready = o => { const w = world(o); w.pass(0.3); return w; };
@@ -112,8 +113,8 @@ test("starts, keeps Camera Control alone and registers once", () => {
 });
 test("a swipe scrolls against the original's direction, and nothing jumps between two contacts", () => {
   const w = ready({ scroll: { offset: [0, 1000] } }); w.stroke(0.3, 0.1); near(w.S.offset[1], 1000 + 0.2 * 1.6 * 800); assert.equal(w.offsets.length, 1);
-  w.hid(-0.5); assert.equal(w.offsets.length, 1); w.hid(-0.4); near(w.S.offset[1], 1256 - 0.1 * 1.6 * 800);
-  w.hid("inf"); w.hid(0.4); assert.equal(w.offsets.length, 2);
+  w.pass(1); w.hid(-0.5); assert.equal(w.offsets.length, 1); w.hid(-0.4); near(w.S.offset[1], 1256 - 0.1 * 1.6 * 800);
+  w.hid("inf"); w.hid(0.4); assert.equal(w.offsets.filter(([, , animated]) => !animated).length, 2);
 });
 test("scrolling stops at both ends; other HID events are ignored", () => {
   const w = ready(); w.stroke(-0.4, 0.4); assert.equal(w.S.offset[1], 0); w.S.offset = [0, 4190]; w.stroke(0.4, -0.4); assert.equal(w.S.offset[1], 4200);
@@ -122,7 +123,7 @@ test("scrolling stops at both ends; other HID events are ignored", () => {
 test("horizontal content", () => { const w = ready({ scroll: { size: [4000, 800] } }); w.stroke(0.1, 0); near(w.S.offset[0], 0.1 * 1.6 * 400); });
 test("a flick glides on, slows down and ends; the delegate hears all of it", () => {
   const heard = [], say = n => () => { heard.push(n); }, w = ready({ scroll: { size: [400, 50000] }, delegate: () => ({ scrollViewWillBeginDragging_: say("drag"), scrollViewDidEndDragging_willDecelerate_: (v, d) => { heard.push("lift " + d); }, scrollViewWillBeginDecelerating_: say("glide"), scrollViewDidEndDecelerating_: say("end") }) });
-  w.flick(0.1, -0.1); const at = w.S.offset[1]; near(at, 256); w.pass(0.2); const a = w.S.offset[1] - at; w.pass(0.2); const b = w.S.offset[1] - at - a; assert.ok(a > 100 && b > 0 && b < a, a + " " + b);
+  w.flick(0.1, -0.1); const at = w.S.offset[1]; assert.ok(at >= 256 && at < 700, String(at)); w.pass(0.2); const a = w.S.offset[1] - at; w.pass(0.2); const b = w.S.offset[1] - at - a; assert.ok(a > 100 && b > 0 && b < a, a + " " + b);
   w.pass(6); const end = w.S.offset[1]; w.pass(1); assert.equal(w.S.offset[1], end); assert.deepEqual(heard, ["drag", "lift true", "glide", "end"]);
 });
 test("the next touch catches the page, and is no tap; so does a finger on the screen", () => {
@@ -141,7 +142,7 @@ test("a feed that chooses its own target", () => {
   const w = ready({ delegate: w => ({ scrollViewWillEndDragging_withVelocity_targetContentOffset_: (v, speed, at) => { w.speed = speed; w.memory[at] = [0, 777]; }, scrollViewDidEndDecelerating_: () => w.calls.push("settled") }) });
   w.flick(0.1, -0.1); assert.deepEqual(w.offsets.at(-1), [0, 777, true]); assert.ok(w.speed[1] > 1 && w.speed[1] <= 5); w.pass(0.5); assert.ok(w.calls.includes("settled"));
 });
-test("whole pages, by the setting", () => { const w = ready({ prefs: { pages: true } }); w.hid(0, "Began"); w.hid(-0.25); w.hid(-0.5); assert.deepEqual(w.offsets, [[0, 720, true]]); });
+test("whole pages, by the setting", () => { const w = ready({ prefs: { pages: true } }); w.hid(0, "Began"); w.hid(-0.25); w.hid("nan"); w.pass(0.01); w.hid(-0.5); w.hid(-0.1); assert.deepEqual(w.offsets, [[0, 720, true]]); });
 test("double tap and double press like once, where the finger would be", () => {
   const w = ready({ cell: 800, gestures: [{ taps: 1 }, { name: "UITextTapRecognizer", taps: 2 }, { taps: 2, allow: false }, { name: "AppTap", taps: 2 }] }), taps = () => w.calls.filter(c => /^tap/.test(c));
   w.tap(); w.pass(0.1); w.tap(); assert.deepEqual(taps(), ["tap 2 state 3 at 200,400"]); w.pass(1); assert.equal(taps().length, 1); assert.equal(w.offsets.length, 0); assert.ok(w.logs.includes("like: AppTap on UICollectionViewCell"), w.logs.join("\n"));
@@ -162,14 +163,33 @@ test("a press pauses a video, and opens nothing in an ordinary feed", () => {
 test("an ordinary YouTube video is not skipped by a like", () => { const w = ready({ bundle: "com.google.ios.youtube", cell: 200, gestures: [{ taps: 2 }] }); w.tap(); w.pass(0.1); w.tap(); assert.ok(!w.calls.some(c => /^tap/.test(c))); });
 test("triple press off and on, a press turns it on, a hold reverses", () => {
   const w = ready({ scroll: { offset: [0, 1000] } }), three = () => { w.click(); w.pass(0.1); w.click(); w.pass(0.1); w.click(); };
-  three(); assert.equal(w.defaults["SideScrollTweak.paused"], true); w.stroke(0, 0.2); w.tap(); w.pass(0.1); w.tap(); assert.equal(w.offsets.length, 0);
-  w.pass(1); w.click(); w.pass(0.4); assert.equal(w.defaults["SideScrollTweak.paused"], false);
+  three(); assert.ok(w.toasts.includes("SideScroll off")); w.stroke(0, 0.2); w.tap(); w.pass(0.1); w.tap(); assert.equal(w.offsets.length, 0);
+  w.pass(1); w.click(); w.pass(0.4); assert.ok(w.toasts.includes("SideScroll on"));
   w.click(0.7); assert.equal(w.defaults["SideScrollTweak.inverted"], true); w.stroke(0.1, 0); near(w.S.offset[1], 1000 - 128);
 });
 test("press, hold, drag: sensitivity of the mode", () => {
   const w = ready(); w.click(); w.pass(0.1); w.down(); w.pass(0.4); w.hid(0); w.hid(-0.05); w.hid(-0.25); w.pass(0.1); w.up();
   near(w.defaults["SideScrollTweak.sensitivity.scroll"], 1.4); assert.ok(w.toasts.includes("Scroll sensitivity 140%")); assert.equal(w.offsets.length, 0);
   w.hid("nan", "Changed", 0); w.stroke(0.1, 0); near(w.S.offset[1], 128 * 1.4);
+});
+test("the strip loses the finger now and then: the swipe goes on", () => {
+  for (const bad of [["nan", "Changed", 1], ["nan", "Changed", 0], [0, "Ended", 0]]) for (const paging of [false, true]) {
+    const w = ready({ scroll: { offset: [0, 800], paging } }); w.hid(0.3, "Began");
+    for (let i = 1; i <= 20; i++) { w.pass(0.016); w.hid(0.3 - 0.03 * i); if (i % 3 === 0) w.hid(...bad); }
+    const moved = w.S.offset[1] - 800; assert.ok(moved > 500 && moved <= 800, bad + " " + paging + " " + moved); assert.ok(w.offsets.every(o => !o[2]));
+    w.hid("nan", "Changed", 0); w.pass(3); if (paging) assert.equal(w.S.offset[1], 1600); else assert.ok(w.S.offset[1] > 1600); assert.ok(w.logs.some(l => /gaps 6/.test(l)), w.logs.join("\n"));
+  }
+});
+test("a tap with a gap is one tap", () => { const w = ready({ cell: 800, gestures: [{ taps: 2 }] }); w.hid(0.1, "Began"); w.pass(0.03); w.hid("nan"); w.pass(0.016); w.hid(0.1); w.pass(0.03); w.hid("nan", "Changed", 0); w.pass(1); assert.ok(!w.calls.some(c => /^tap/.test(c))); });
+test("an app that fails in its delegate does not stop the page", () => {
+  const bad = () => { throw new Error("no"); }, w = ready({ delegate: () => ({ scrollViewWillBeginDragging_: bad, scrollViewDidEndDragging_willDecelerate_: bad, scrollViewWillEndDragging_withVelocity_targetContentOffset_: bad }) });
+  w.flick(0.1, -0.1); const at = w.S.offset[1]; assert.ok(at >= 256); w.pass(0.5); assert.ok(w.S.offset[1] > at);
+});
+test("a second press plays it again: the same gesture, the layer over it, or a play button", () => {
+  const gestures = [{ taps: 1 }], press = w => { w.pass(1); w.click(); w.pass(0.4); }, taps = w => w.calls.filter(c => /^tap 1/.test(c)).length;
+  let w = ready({ cell: 800, gestures }); press(w); press(w); press(w); assert.equal(taps(w), 3);
+  w = ready({ cell: 800, gestures }); press(w); w.hit = w.cover(["UIView"], [0, 0, 400, 800]); press(w); assert.equal(taps(w), 2); assert.ok(!w.toasts.some(t => /Nothing/.test(t)));
+  w = ready({ cell: 800, gestures }); press(w); w.hit = w.cover(["UIButton", "UIControl", "UIView"], [150, 350, 100, 100]); press(w); assert.equal(taps(w), 1); assert.ok(w.calls.includes("button 64"));
 });
 test("a page-curl reader turns without a scroll view", () => { const w = ready({ pages: true }); w.stroke(0.3, 0); w.stroke(0.3, 0); assert.deepEqual(w.calls.filter(c => /page |turned/.test(c)), ["page 1 0", "turned", "page 2 0", "turned"]); });
 test("follows the top view controller", () => { const w = ready(), was = w.owner; w.top = w.second; w.pass(1); assert.ok(w.running && w.hidOn && w.owner === was); assert.equal(w.logs.filter(l => l === "running").length, 2); });

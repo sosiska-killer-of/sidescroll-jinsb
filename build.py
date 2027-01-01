@@ -6,7 +6,7 @@ jinsb ties an app tweak to one bundle identifier, so every app needs a package o
 import json
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 HERE = Path(__file__).resolve().parent
 NOTES = [
     "Swipe: scroll, like a finger on the screen. Press: pause. Double tap or double press: like. Triple press: off and on. Press and hold 0.6 s: reverse the direction.",
