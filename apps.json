@@ -1,0 +1,12 @@
+{
+  "tiktok": ["TikTok", "com.zhiliaoapp.musically"],
+  "tiktok-asia": ["TikTok (Asia)", "com.ss.iphone.ugc.Ame"],
+  "instagram": ["Instagram", "com.burbn.instagram"],
+  "threads": ["Threads", "com.burbn.barcelona"],
+  "youtube": ["YouTube", "com.google.ios.youtube"],
+  "x": ["X", "com.atebits.Tweetie2"],
+  "reddit": ["Reddit", "com.reddit.Reddit"],
+  "facebook": ["Facebook", "com.facebook.Facebook"],
+  "discord": ["Discord", "com.hammerandchisel.discord"],
+  "chrome": ["Chrome", "com.google.chrome.ios"]
+}
