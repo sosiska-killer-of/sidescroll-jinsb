@@ -19,7 +19,6 @@
 
 @interface NSObject (SSPrivate)
 - (NSSet *)_configurations; - (void)_setConfigurations:(NSSet *)s;                               // _UIPhysicalButtonInteraction
-- (void)_sendActionWithGestureRecognizer:(UIGestureRecognizer *)g;                               // UIGestureRecognizerTarget
 - (BOOL)isPlaying; - (void)playWithReason:(NSInteger)r; - (void)pauseWithReason:(NSInteger)r;    // Instagram from here on
 - (void)didTapPrimaryButton; - (void)setToggleViewVisible:(BOOL)v shouldAnimate:(BOOL)a; - (void)setShown:(BOOL)s completion:(id)c;
 - (id)scrollViewAnnouncer; - (void)checkLoadDistancesOfScrollView:(UIScrollView *)v; - (void)performTailLoadIfNecessary; - (void)_fetchNextPageIfNearBottom;
@@ -43,6 +42,8 @@ static BOOL screenTouched(void) { for (UITouch *t in gTouches.allTouches) if (t.
 static UIGestureRecognizer *gFiring; static UIWindow *gWindow;       // a tap gesture that is sent without a finger does not know where: in the middle
 static CGPoint (*orig_location)(UIGestureRecognizer *, SEL, UIView *);
 static CGPoint ss_location(UIGestureRecognizer *self, SEL _cmd, UIView *view) { if (self != gFiring) return orig_location(self, _cmd, view); CGPoint p = { CGRectGetMidX(gWindow.bounds), CGRectGetMidY(gWindow.bounds) }; return view ? [gWindow convertPoint:p toView:view] : p; }
+static NSInteger (*orig_state)(UIGestureRecognizer *, SEL);
+static NSInteger ss_state(UIGestureRecognizer *self, SEL _cmd) { return self == gFiring ? UIGestureRecognizerStateEnded : orig_state(self, _cmd); }       // what handlers ask for
 static void replace(Class c, SEL sel, void *imp, void *orig) { Method m = class_getInstanceMethod(c, sel); if (!m) { SSLog(@"no %@", NSStringFromSelector(sel)); return; } *(IMP *)orig = method_getImplementation(m); if (!class_addMethod(c, sel, imp, method_getTypeEncoding(m))) method_setImplementation(m, imp); }
 
 @interface SSAnchor : UIView
@@ -51,7 +52,18 @@ static void replace(Class c, SEL sel, void *imp, void *orig) { Method m = class_
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
 @end
 
-@interface SSHeld : NSObject { @public __weak UIScrollView *view; BOOL vertical, plain; double page, from, start, since, pull, commit, finger, pending, drawn, coast; ss_track track; }       // the page under the finger. plain: an ordinary page that is turned by screens
+// ---------------- a page and its place ----------------
+static UIEdgeInsets insets(UIScrollView *v) { return v.adjustedContentInset; }
+static double along(UIScrollView *v, BOOL vertical) { return vertical ? v.contentOffset.y : v.contentOffset.x; }
+static double visibleLength(UIScrollView *v, BOOL vertical) { UIEdgeInsets i = insets(v); return vertical ? v.bounds.size.height - i.top - i.bottom : v.bounds.size.width - i.left - i.right; }
+static double limit(UIScrollView *v, BOOL vertical, double to) { UIEdgeInsets i = insets(v); double low = vertical ? -i.top : -i.left, high = vertical ? v.contentSize.height + i.bottom - v.bounds.size.height : v.contentSize.width + i.right - v.bounds.size.width; return ss_clamp(to, low, fmax(low, high)); }
+static CGPoint place(UIScrollView *v, BOOL vertical, double at) { CGPoint p = v.contentOffset; if (vertical) p.y = at; else p.x = at; return p; }
+// A scroll view rounds to pixels: the exact place is kept here, or a page would drift by one now and then. If the app has moved the page
+// meanwhile (content came in above), that is taken over.
+typedef struct { double exact, seen; } spot;
+static double moveBy(UIScrollView *v, BOOL vertical, double by, spot *s) { double at = along(v, vertical), from = fabs(at - s->seen) > 1 ? s->exact + at - s->seen : s->exact, to = limit(v, vertical, from + by); [v setContentOffset:place(v, vertical, to) animated:NO]; s->exact = to; s->seen = along(v, vertical); return to - from; }       // -> what was possible
+
+@interface SSHeld : NSObject { @public __weak UIScrollView *view; BOOL vertical, plain; double page, from, start, since, pull, commit, finger, pending, drawn, coast; spot spot_; ss_track track; }       // the page under the finger. plain: an ordinary page that is turned by screens
 @end
 @implementation SSHeld
 @end
@@ -62,7 +74,9 @@ static void replace(Class c, SEL sel, void *imp, void *orig) { Method m = class_
 
 typedef enum { Stopped, Starting, Running, Failed } State;
 typedef void (*hid_callback)(void *, void *, void *, void *);
+#ifndef SS_TEST
 static void hidEvent(void *target, void *refcon, void *service, void *event);
+#endif
 
 @interface SideScroll : NSObject
 @end
@@ -77,13 +91,13 @@ static SideScroll *gSelf;
     // the finger
     ss_strip _strip; ss_clicks _clicks; SSDrag *_drag; double _lastTap, _pressedAt, _sensitivity; NSUInteger _clickTurn; BOOL _pressIgnored, _panelShown; long _seen, _reports;
     // the page
-    CADisplayLink *_link; SSHeld *_dragging; __weak UIScrollView *_glider; BOOL _gliding, _glideVertical; double _glideTo, _glideSince; ss_motion _motion;
+    CADisplayLink *_link; SSHeld *_dragging; __weak UIScrollView *_glider; BOOL _gliding, _glideVertical; double _glideTo, _glideSince; spot _glideSpot; ss_motion _motion;
     // the rest
     __weak UIGestureRecognizer *_pausedBy; NSUInteger _reelTurn, _toastTurn; UILabel *_toast; double _moreAt, _moreSize;
 }
 + (void)begin {
     gSelf = [SideScroll new]; SSLog(@"loaded into %@, iOS %@", NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion);
-    replace(UIWindow.class, @selector(sendEvent:), ss_sendEvent, &orig_sendEvent); replace(UITapGestureRecognizer.class, @selector(locationInView:), ss_location, &orig_location);
+    replace(UIWindow.class, @selector(sendEvent:), ss_sendEvent, &orig_sendEvent); replace(UITapGestureRecognizer.class, @selector(locationInView:), ss_location, &orig_location); replace(UITapGestureRecognizer.class, @selector(state), ss_state, &orig_state);
     NSNotificationCenter *c = NSNotificationCenter.defaultCenter; for (NSNotificationName n in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification, UIWindowDidBecomeKeyNotification]) [c addObserver:gSelf selector:@selector(wake) name:n object:nil];
     [c addObserver:gSelf selector:@selector(sleep) name:UIApplicationWillResignActiveNotification object:nil]; [c addObserver:gSelf selector:@selector(settings) name:SSChanged object:nil];
     [NSTimer scheduledTimerWithTimeInterval:0.5 target:gSelf selector:@selector(watch) userInfo:nil repeats:YES].tolerance = 0.05;
@@ -262,12 +276,6 @@ static BOOL justBegun(SSHeld *h) { return now() - h->since <= SS_UNDO; }
 - (void)showPanel { UIViewController *top = [self top:_window]; if (!top || [top isKindOfClass:SSPanel.class]) return; [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred]; SSLog(@"settings"); [top presentViewController:[SSPanel make] animated:YES completion:nil]; }
 
 // ================ the page under the finger ================
-static UIEdgeInsets insets(UIScrollView *v) { return v.adjustedContentInset; }
-static double along(UIScrollView *v, BOOL vertical) { return vertical ? v.contentOffset.y : v.contentOffset.x; }
-static double visibleLength(UIScrollView *v, BOOL vertical) { UIEdgeInsets i = insets(v); return vertical ? v.bounds.size.height - i.top - i.bottom : v.bounds.size.width - i.left - i.right; }
-static double limit(UIScrollView *v, BOOL vertical, double to) { UIEdgeInsets i = insets(v); double low = vertical ? -i.top : -i.left, high = vertical ? v.contentSize.height + i.bottom - v.bounds.size.height : v.contentSize.width + i.right - v.bounds.size.width; return ss_clamp(to, low, fmax(low, high)); }
-static CGPoint place(UIScrollView *v, BOOL vertical, double at) { CGPoint p = v.contentOffset; if (vertical) p.y = at; else p.x = at; return p; }
-static double moveBy(UIScrollView *v, BOOL vertical, double by) { double at = along(v, vertical), to = limit(v, vertical, at + by); [v setContentOffset:place(v, vertical, to) animated:NO]; return to - at; }       // steps, not places: the app may add content above meanwhile. -> what was possible
 static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
     if (!v.scrollEnabled || !v.userInteractionEnabled) return NO; UIEdgeInsets i = insets(v);
     if (v.contentSize.height + i.top + i.bottom > v.bounds.size.height + 1) { *vertical = YES; return YES; } if (v.contentSize.width + i.left + i.right > v.bounds.size.width + 1) { *vertical = NO; return YES; } return NO;
@@ -285,7 +293,7 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
     if (!page) try_(@"cells", ^{ if (![v respondsToSelector:@selector(visibleCells)]) return; UIView *cell = ((UITableView *)v).visibleCells.firstObject; double size = vertical ? cell.bounds.size.height : cell.bounds.size.width; if (size >= all * 0.9 && size <= full * 1.05) page = size; });       // a feed with one video for each screen snaps, too
     h->plain = _set.pages && !page; if (h->plain) page = all * 0.9;       // (a little overlap, to keep one's place)
     BOOL going = _gliding && _motion.spring && _glider == v; h->page = page; h->from = page && going ? _glideTo : !page || h->plain ? at : round((at - edge) / page) * page + edge;       // a second swipe counts from where the first one goes
-    h->commit = SS_COMMIT; h->since = h->drawn = now(); h->start = h->finger = at; ss_track_add(&h->track, h->since, at);
+    h->commit = SS_COMMIT; h->since = h->drawn = now(); h->start = h->finger = at; h->spot_ = (spot){ at, at }; ss_track_add(&h->track, h->since, at);
     if (_gliding) [self stopGlide:YES]; [self tell:v.delegate with:@selector(scrollViewWillBeginDragging:) view:v]; [self tick:YES]; return h;
 }
 - (void)tell:(id)delegate with:(SEL)sel view:(UIScrollView *)v { if ([delegate respondsToSelector:sel]) try_(NSStringFromSelector(sel), ^{ ((void (*)(id, SEL, id))objc_msgSend)(delegate, sel, v); }); }
@@ -310,10 +318,10 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
     if (snaps) [self spring:v vertical:vertical to:end speed:speed]; else [self glide:v vertical:vertical to:end motion:ss_decay(end - at, rate)];
 }
 - (void)spring:(UIScrollView *)v vertical:(BOOL)vertical to:(double)to speed:(double)speed { [self glide:v vertical:vertical to:to motion:ss_spring(along(v, vertical), to, speed)]; }
-- (void)glide:(UIScrollView *)v vertical:(BOOL)vertical to:(double)to motion:(ss_motion)m { _glider = v; _glideVertical = vertical; _glideTo = to; _motion = m; _glideSince = now(); _gliding = YES; [self tick:YES]; }
+- (void)glide:(UIScrollView *)v vertical:(BOOL)vertical to:(double)to motion:(ss_motion)m { _glider = v; _glideVertical = vertical; _glideTo = to; _glideSpot = (spot){ along(v, vertical), along(v, vertical) }; _motion = m; _glideSince = now(); _gliding = YES; [self tick:YES]; }
 - (void)stopGlide:(BOOL)goesOn {                  // on the way to a video it is put there, if no swipe follows at once
     if (!_gliding) return; _gliding = NO; UIScrollView *v = _glider; if (!goesOn) [self tick:NO]; if (!v.window) return;
-    if (_motion.spring && !goesOn && _motion.done != _motion.total) moveBy(v, _glideVertical, _motion.total - _motion.done); [self settled:v];
+    if (_motion.spring && !goesOn && _motion.done != _motion.total) moveBy(v, _glideVertical, _motion.total - _motion.done, &_glideSpot); [self settled:v];
 }
 - (void)settled:(UIScrollView *)v { if (!v.window) return; [self tell:v.delegate with:@selector(scrollViewDidEndDecelerating:) view:v]; [self loadMore:v]; }
 - (void)tick:(BOOL)on {
@@ -325,11 +333,11 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
     if (_dragging) {
         SSHeld *h = _dragging; if (!h->view) { _dragging = nil; return; } if (_drag && _drag->held == h && t - _drag->looked > 0.05) { _drag->looked = t; if (screenTouched()) { [self ignore:_drag why:@"a finger on the screen"]; return; } }
         if (h->coast) h->pending += h->coast * (t - h->drawn) * 1000;
-        double by = fabs(h->pending) < 0.4 ? h->pending : h->pending * (1 - exp(-fmax(0.004, t - h->drawn) / SS_SMOOTH)); h->drawn = t; if (!by) return; h->pending -= by; if (fabs(moveBy(h->view, h->vertical, by) - by) > 0.5) h->pending = 0; return;       // (the end of the page)
+        double by = fabs(h->pending) < 0.4 ? h->pending : h->pending * (1 - exp(-fmax(0.004, t - h->drawn) / SS_SMOOTH)); h->drawn = t; if (!by) return; h->pending -= by; if (fabs(moveBy(h->view, h->vertical, by, &h->spot_) - by) > 0.5) h->pending = 0; return;       // (the end of the page)
     }
     if (!_gliding) { if (!_drag || !_drag->held) [self tick:NO]; return; }
     UIScrollView *v = _glider; if (!v.window || v.tracking) { _gliding = NO; [self tick:NO]; if (v) [self settled:v]; return; }       // (a finger on the screen takes over)
-    bool over = false; double by = ss_step(&_motion, (t - _glideSince) * 1000, &over); if (fabs(moveBy(v, _glideVertical, by) - by) > 0.5 || over) [self stopGlide:NO];
+    bool over = false; double by = ss_step(&_motion, (t - _glideSince) * 1000, &over); if (fabs(moveBy(v, _glideVertical, by, &_glideSpot) - by) > 0.5 || over) [self stopGlide:NO];
 }
 
 // ---------------- page-curl readers ----------------
@@ -361,9 +369,11 @@ static BOOL tiktok(void) { return NSClassFromString(@"AWEPlayInteractionViewCont
     return a;
 }
 - (BOOL)fire:(UIGestureRecognizer *)g {            // sends what the gesture sends when a finger has done it
-    __block BOOL sent = NO; id was = @(g.state); gFiring = g; gWindow = _window; try_(@"gesture state", ^{ [g setValue:@(UIGestureRecognizerStateEnded) forKey:@"_state"]; });
-    try_(@"gesture", ^{ for (id t in [[g valueForKey:@"_targets"] copy]) { if (![t respondsToSelector:@selector(_sendActionWithGestureRecognizer:)]) continue; [t _sendActionWithGestureRecognizer:g]; sent = YES; } });
-    try_(@"gesture state", ^{ [g setValue:was forKey:@"_state"]; }); gFiring = nil; return sent;
+    __block BOOL sent = NO; gFiring = g; gWindow = _window;
+    try_(@"gesture", ^{ for (id t in [[g valueForKey:@"_targets"] copy]) {       // UIGestureRecognizerTarget: an object and a message
+        if (![t respondsToSelector:@selector(target)] || ![t respondsToSelector:@selector(action)]) continue; id object = ((id (*)(id, SEL))objc_msgSend)(t, @selector(target)); SEL action = ((SEL (*)(id, SEL))objc_msgSend)(t, @selector(action));
+        if (action && [object respondsToSelector:action]) { sent = YES; ((void (*)(id, SEL, id, id))objc_msgSend)(object, action, g, nil); } } });
+    gFiring = nil; return sent;
 }
 - (UIGestureRecognizer *)tap:(NSUInteger)n in:(NSArray<UIView *> *)chain { for (UIGestureRecognizer *g in [self taps:n in:chain]) if ([self fire:g]) { SSLog(@"%@: %@ on %@", n == 2 ? @"like" : @"pause", nameOf(g), nameOf(g.view)); return g; } return nil; }
 - (void)nothing:(NSString *)what in:(NSArray<UIView *> *)chain {
@@ -425,7 +435,9 @@ static BOOL tiktok(void) { return NSClassFromString(@"AWEPlayInteractionViewCont
 #endif
 @end
 
+#ifndef SS_TEST
 static void hidEvent(void *target, void *refcon, void *service, void *event) { if (event && NSThread.isMainThread) [gSelf hid:event]; }
+#endif
 __attribute__((constructor)) static void start(void) { dispatch_async(dispatch_get_main_queue(), ^{ [SideScroll begin]; [gSelf wake]; }); }
 
 #ifdef SS_TEST                                    // what tests/App.m does instead of the hardware
