@@ -141,9 +141,10 @@ static NSArray<NSNumber *> *heights(NSInteger s) { if (!s) return @[@110]; if (s
     fail(); CHECK(@"a start that failed", !running()); pass(3.2); y = home.tableView.contentOffset.y; swipe(0.3, -0.45); lift(); pass(1); CHECK(@"... is tried again by itself", running() && home.tableView.contentOffset.y > y + 200);
     Feed *feed = [[Feed alloc] initWithCollectionViewLayout:[UICollectionViewFlowLayout new]]; UIViewController *shell = [UIViewController new]; self.window.rootViewController = shell; [shell addChildViewController:feed]; feed.view.frame = CGRectMake(0, 0, W, H); [shell.view addSubview:feed.view]; [feed didMoveToParentViewController:shell]; [shell.view addSubview:feed.bar]; [shell.view addSubview:feed.tabs];
     [NSUserDefaults.standardUserDefaults setObject:@YES forKey:@"SideScrollTweak.pages"]; [NSNotificationCenter.defaultCenter postNotificationName:@"SideScrollSettingsChanged" object:nil]; pass(1.5);
-    const int posts[] = { 1, 2, 3, 5, 6, 7 }; NSString *wrong;
-    for (int i = 0; i < 6; i++) { swipe(0.3, -0.3); lift(); pass(1.2); wrong = [feed off:posts[i] from:0 to:posts[i] == 6 ? 2 : 4]; CHECK(([NSString stringWithFormat:@"post %d is in the middle%@", posts[i], wrong ? [@": " stringByAppendingString:wrong] : @""]), !wrong); }
-    for (int i = 4; i >= 0; i--) { swipe(0.3, 0.3); lift(); pass(1.2); wrong = [feed off:posts[i] from:0 to:posts[i] == 6 ? 2 : 4]; CHECK(([NSString stringWithFormat:@"... and post %d on the way back%@", posts[i], wrong ? [@": " stringByAppendingString:wrong] : @""]), !wrong); }
+    const int posts[] = { 2, 3, 5, 6, 7 };       // (the first one is in full view from the start)
+    NSString *wrong;
+    for (int i = 0; i < 5; i++) { swipe(0.3, -0.3); lift(); pass(1.2); wrong = [feed off:posts[i] from:0 to:posts[i] == 6 ? 2 : 4]; CHECK(([NSString stringWithFormat:@"post %d is in the middle%@", posts[i], wrong ? [@": " stringByAppendingString:wrong] : @""]), !wrong); }
+    for (int i = 3; i >= 0; i--) { swipe(0.3, 0.3); lift(); pass(1.2); wrong = [feed off:posts[i] from:0 to:posts[i] == 6 ? 2 : 4]; CHECK(([NSString stringWithFormat:@"... and post %d on the way back%@", posts[i], wrong ? [@": " stringByAppendingString:wrong] : @""]), !wrong); }
     swipe(0.3, 0.3); lift(); pass(1.2); NEAR(@"... and the top", feed.collectionView.contentOffset.y, -106);
     if (gBad) fprintf(stderr, "%d of %d FAILED\n", gBad, gDone); else fprintf(stderr, "ALL GOOD: %d checks\n", gDone); exit(gBad != 0);
 }

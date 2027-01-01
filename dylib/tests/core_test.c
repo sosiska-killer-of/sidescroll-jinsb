@@ -40,6 +40,7 @@ int main(void) {
       for (int i = 0; i < 7; i++) { assert(ss_post(a, n, at, 100, 600, 1, &to) && near(to, want[i])); at = to; } assert(!ss_post(a, n, at, 100, 600, 1, &to));
       for (int i = 5; i >= 0; i--) { assert(ss_post(a, n, at, 100, 600, -1, &to) && near(to, want[i])); at = to; } assert(!ss_post(a, n, at, 100, 600, -1, &to));
       assert(ss_post(a, n, -5, 100, 600, 1, &to) && near(to, 470) && ss_post(a, n, 400, 100, 600, 1, &to) && near(to, 470));                                            // near its place it is there; farther away it goes there first
+      ss_part talk[] = { { 0, 500, 1 }, { 500, 560, 2 }, { 560, 960, 2 }, { 960, 1000, 2 }, { 1000, 1500, 2 } }; assert(ss_post(talk, 5, -50, 0, 600, 1, &to) && near(to, 450));       // comments that are higher than the photo
       ss_part rows[40]; for (int i = 0; i < 40; i++) rows[i] = (ss_part){ i * 60, i * 60 + 60, i }; assert(!ss_post(rows, 40, 0, 0, 600, 1, &to));                       // a list has no posts
       ss_part far[] = { { 0, 500, 1 }, { 500, 620, 2 }, { 620, 740, 3 }, { 740, 860, 4 }, { 860, 1360, 5 } }; assert(!ss_post(far, 5, -50, 0, 600, 1, &to)); far[2] = (ss_part){ 620, 1120, 3 }; assert(ss_post(far, 3, -50, 0, 600, 1, &to) && near(to, 570)); }       // nothing between two posts is missed
     puts("core: all good"); return 0;

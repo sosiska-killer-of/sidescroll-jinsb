@@ -151,7 +151,7 @@ static inline double ss_speed(const ss_motion *m, double ms) { return m->spring 
 // Whole pages in a feed: the next post goes to the middle of what the bars leave free. A post is a block of parts (its header, photo,
 // buttons, text), in order, all parts of a block together.
 #define SS_PARTS 256
-#define SS_POST 0.35            // a block of at least this many visible heights is a post, a smaller one is something between posts
+#define SS_POST 0.4             // a block of at least this many visible heights is a post, a smaller one is something between posts
 #define SS_HERE 0.08            // a post this close to its place is the one that is there now
 typedef struct { double from, to; long block; } ss_part;
 // at: where the page is. top: where its visible part begins, from there. all: how high that is. false: there is no post to go to without
@@ -161,6 +161,7 @@ static inline bool ss_post(const ss_part *p, int n, double at, double top, doubl
     for (int first = 0, next; first < n; first = next) {
         int low = first, high, big = first; double end = p[first].to; for (next = first + 1; next < n && p[next].block == p[first].block; next++) { end = fmax(end, p[next].to); if (p[next].to - p[next].from > p[big].to - p[big].from) big = next; }
         if (end - p[first].from < all * SS_POST) continue;
+        for (int i = first; i < next; i++) if (p[i].to - p[i].from >= all * 0.25) { big = i; break; }       // the photo: comments below it can be longer
         high = next - 1; while (p[high].to - p[low].from > all && (high > big || low < big)) { if (high > big) high--; else low++; }       // too high: without the comments and the text, then without the header
         double from = p[low].from, size = p[high].to - from, rest = size - all; int steps = rest > 0 ? (int)ceil(rest / (all * 0.9)) : 0;
         for (int i = 0; i <= steps; i++) {      // still too high: its beginning, then on to its end
