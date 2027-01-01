@@ -19,7 +19,7 @@ Injection lasts until the app is closed.
 
 | Gesture | Action |
 | --- | --- |
-| Swipe | Scroll like a finger: the page follows and glides on, videos snap to the next one |
+| Swipe | Scroll like a finger: the page follows and glides on. In a video feed one swipe goes one video on, at once |
 | Press | Pause or play a full-screen video. If SideScroll is off: turn it on |
 | Double tap (light) or double press | Like |
 | Press and hold 0.6 s, release | Reverse direction |
@@ -30,6 +30,9 @@ Like and pause send the app's own tap gesture for the middle of the screen, so t
 Press only works when one video fills the screen, because elsewhere a tap could open a post.
 Small or slow movements do nothing, and a press never scrolls: after one, lift the finger before the next swipe. How far a swipe
 has to go is the "Dead zone" setting (0 to 25 percent of the strip, 8 at first).
+"Speed" and "Glide after a flick" are settings as well.
+On Instagram a press asks the Reel whether it plays, tries Instagram's own tap, and tells the Reel directly if that changed nothing.
+The names of Instagram's methods come from [ScrollParty](https://github.com/surajladdagiri/ScrollParty).
 "Turn whole pages instead of scrolling" is in the tweak's settings in jinsb.
 
 ## Change it

@@ -19,6 +19,10 @@ const CONFIG = {
   deadZone: 8,                                   // how far a swipe has to go before anything moves, in percent of the strip (a setting, too)
   swipeTime: 0.3, rest: 0.25, still: 0.012,      // ... within this time; a finger that moves less than `still` for `rest` seconds has to start again, half as far
   undo: 0.35,                                    // a press this soon after the page began to move takes that back: the finger only rolled
+  commit: 0.05,                                  // a video feed goes to the next one this far (of the strip's length) after the dead zone, without waiting for the finger
+  fling: 0.5,                                    // the strip is some 2 cm long: a flick on it is much faster, for the page, than one on the screen
+  smooth: 0.022,                                 // seconds the page lags behind the finger, which takes the grain out of the sensor
+  spring: 0.36,                                  // seconds: how long the way to the next video takes, about (UIKit's "response", critically damped)
   gap: 0.05,                                     // the strip loses the finger for a moment now and then: shorter than this it was not lifted
   clickInterval: 0.3, longPress: 0.6, sensitivityHold: 0.35, sensitivityDrag: 0.035, sensitivityMin: 0.01, sensitivityMax: 2.5,
 };
@@ -141,7 +145,7 @@ function sideScroll(engine) {
     if (!hid.on) { C("IOHIDEventSystemClientScheduleWithRunLoop", hid.client, hid.loop, hid.mode.p); hid.on = true; }
   }
   function stopStrip() { if (hid && hid.on) { hid.on = false; C("IOHIDEventSystemClientUnscheduleWithRunLoop", hid.client, hid.loop, hid.mode.p); } }
-  let seen = 0, strip = 0, trace = [];           // for the log: HID events, those of the strip, and the first of them
+  let seen = 0, strip = 0, trace = [], full = 0;            // for the log: HID events, those of the strip, and the first of them
   function stripEvent(pointer) {
     seen++;
     if (state !== "running") return;
@@ -151,6 +155,7 @@ function sideScroll(engine) {
     if (!description) return;
     let text;
     try { text = engine.nativeAt(description); } finally { C("CFRelease", description); }
+    if (full < 3 && (strip === 5 || input.pressed)) { full++; log("strip in full" + (input.pressed ? ", pressed" : "") + ": " + String(text).replace(/\s+/g, " ").slice(0, 900)); }
     if (++strip <= 40) { const f = k => (new RegExp("^\\s*" + k + ":\\s*(\\S+)", "m").exec(String(text)) || [])[1]; trace.push([f("Phase"), f("Touch"), f("NormalizedPositionY")].join("/")); if (strip % 20 === 0) log("strip: " + trace.splice(0).join(" ")); }
     for (const e of input.receive(String(text))) {
       if (!input.pressed) finger(e);
@@ -308,8 +313,10 @@ function sideScroll(engine) {
   function savedSensitivity(m) { const own = defaults.doubleForKey_(KEY + "sensitivity." + m), old = defaults.doubleForKey_(KEY + "sensitivity"); return inRange(own) ? own : inRange(old) ? old : 1; }
   const modeNow = () => pref("pages") ? "page" : "scroll";
   let mode = modeNow();
-  const zoneNow = () => { const v = pref("deadZone"), n = v === null || v === "" ? NaN : Number(v); return clamp(Number.isFinite(n) ? n : CONFIG.deadZone, 0, 25) / 100; };
-  let zone = zoneNow();
+  const percent = (key, usual, low, high) => { const v = pref(key), n = v === null || v === "" ? NaN : Number(v); return clamp(Number.isFinite(n) ? n : usual, low, high) / 100; };
+  let zone, speed, fling;
+  function settings() { mode = modeNow(); zone = percent("deadZone", CONFIG.deadZone, 0, 25); speed = percent("speed", 100, 25, 250); fling = percent("glide", 100, 0, 250) * CONFIG.fling; }
+  settings();
   let paused = false, inverted = defaults.boolForKey_(KEY + "inverted");
   const sensitivity = { scroll: savedSensitivity("scroll"), page: savedSensitivity("page") };
   const turner = new PageTurner(pageThreshold(sensitivity.page)), clicks = new ClickSequence();
@@ -319,27 +326,30 @@ function sideScroll(engine) {
     const d = drag;
     if (e.phase === "began") {
       if (d && d.lifted) {                       // back after a moment: the same swipe goes on. Else the last one is over now
-        if (!e.landed || seconds() - d.lifted.at < CONFIG.gap / 2) { d.contact = e.contact; d.lifted = null; d.gaps++; return; }
+        if (!e.landed || seconds() - d.lifted.at < CONFIG.gap / 2) { d.contact = e.contact; d.lifted = null; d.gaps++; if (d.held) d.held.coast = 0; return; }
         finish(d);
       }
-      const caught = stopGlide();
+      const caught = !!glide;                    // it stops a page that glides, as on the screen; the way to a video goes on
+      if (glide && !glide.spring) stopGlide();
       drag = { id: e.contact, contact: e.contact, since: seconds(), tap: e.fresh && !caught, dead: !e.fresh && seconds() - pressedAt < 1, gate: new SwipeGate(zone), way: 0, gaps: 0, target: undefined, held: null, lifted: null };
       return;
     }
     if (!d || d.contact !== e.contact) return;
     if (e.phase === "moved") { d.way += Math.abs(e.delta); if (!paused && window) swipe(d, inverted ? -e.delta : e.delta); return; }
     const lifted = d.lifted = { at: seconds(), speed: d.held ? speedOf(d.held.track) : 0 };
+    if (d.held && !d.held.page) d.held.coast = lifted.speed;       // until it is sure that the finger is off, the page goes on as it did
     after(CONFIG.gap, () => { if (drag === d && d.lifted === lifted) finish(d); });
   }
   function finish(d) {                           // the finger is off the strip
     if (drag === d) drag = null;
     const { at, speed } = d.lifted;
-    if (d.held) release(d.held, speed, at, d.gaps);
+    if (d.held) release(d.held, speed, seconds(), d.gaps);
     else if (d.tap && d.way <= CONFIG.tapTravel && at - d.since <= CONFIG.tapTime) tapped(d.since);
   }
   function breakOff(pressed) {                   // a press, or the end of listening
     const d = drag; drag = null;
-    if (d && d.held) release(d.held, 0, seconds(), d.gaps, pressed && seconds() - d.held.track[0][0] <= CONFIG.undo);
+    if (d && d.held) release(d.held, 0, seconds(), d.gaps, pressed && seconds() - d.held.since <= CONFIG.undo);
+    else if (pressed && d && d.sent && seconds() - d.sent.since <= CONFIG.undo) { log("swipe taken back by a press"); springTo(d.sent.view, d.sent.vertical, d.sent.from, 0); }
   }
   function tapped(at) {                          // at: when it came down
     const second = at - lastTap <= CONFIG.tapGap;
@@ -352,12 +362,12 @@ function sideScroll(engine) {
     if (!by) return;
     if (mode === "page") { const turn = turner.consume(d.id, by); if (turn) turnPage(turn, findTarget(window)); return; }
     if (d.target === undefined || (d.target && !d.target.view.window())) { d.target = findTarget(window) || lately(); d.held = d.target ? grab(d.target) : null; if (!d.target) log("nothing to scroll: " + underMiddle().slice(0, 12).map(nameOf).join(" < ")); }
-    if (d.held) follow(d.held, by * SPEED * sensitivity.scroll);
+    if (d.held) { if (follow(d.held, by, by * SPEED * speed * sensitivity.scroll)) { d.sent = d.held; d.held = null; d.target = null; d.dead = true; } }
     else { const turn = turner.consume(d.id, by); if (turn) turnPage(turn, null); }        // page-curl readers have no scroll view
   }
   function cancelInput() {
     input.endPress(); input.lift(); input.stale = false; cancelClicks(); lastTap = 0;
-    safely("glide", () => { stopGlide(); breakOff(); });
+    safely("glide", () => { breakOff(); stopGlide(); });
   }
   function turnPage(direction, target) {
     if (target) return pageBy(target, direction);
@@ -436,46 +446,74 @@ function sideScroll(engine) {
 
   // ---------------- the page under the finger ----------------
   // A scroll view tells its delegate what a finger does; snapping feeds (Reels, TikTok) choose their next video and start it from that.
-  let glide = null, settling = null;             // glide: the page goes on by itself; settling: it goes to a place iOS animates to
+  let glide = null;                              // the page goes on by itself: { view, vertical, done, total, at(ms) -> how far, over(ms), spring }
   let latest = null;                             // some feeds do not want to be scrolled while they go to the next video: that does not end a second swipe
   function lately() { const l = latest; return l && seconds() - l.at < 1.5 && same(l.target.view.window(), window) ? l.target : null; }
+  let link = null;                               // the display's clock: the page moves once for each picture, however the sensor reports
+  function tick(on) {
+    if (!!link === on) return;
+    if (!on) { const l = link; link = null; l.invalidate(); return; }
+    link = cls("CADisplayLink").displayLinkWithTarget_selector_(listener, "sideScrollFrame:");
+    safely("frame rate", () => link.setPreferredFrameRateRange_([60, 120, 120]));
+    link.addToRunLoop_forMode_(cls("NSRunLoop").mainRunLoop(), "kCFRunLoopCommonModes");
+  }
+  function moveBy(view, vertical, distance) {    // steps, not places: the app may add content above meanwhile. -> what was possible
+    const m = measure(view), to = clamped(m, vertical, [m.x, m.y], distance), i = vertical ? 1 : 0;
+    view.setContentOffset_animated_(to, false);
+    return to[i] - along(m, vertical);
+  }
+
   function grab({ view, vertical }) {
     latest = { target: { view, vertical }, at: seconds() }; pausedBy = null;
-    const m = measure(view), all = visibleLength(m, vertical), full = vertical ? m.h : m.w;
+    const m = measure(view), all = visibleLength(m, vertical), full = vertical ? m.h : m.w, going = glide && glide.spring && same(glide.view, view) ? glide : null;
     let page = view.isPagingEnabled() ? full : 0;
     if (!page) safely("cells", () => {           // a feed with one video for each screen snaps, too
       if (!responds(view, "visibleCells")) return;
       const cell = view.visibleCells()[0], [, , w, h] = cell ? cell.bounds() : [0, 0, 0, 0], size = vertical ? h : w;
       if (size >= all * 0.9 && size <= full * 1.05) page = size;
     });
-    const edge = vertical ? -m.top : -m.left, at = along(m, vertical), from = page ? Math.round((at - edge) / page) * page + edge : at;
+    const edge = vertical ? -m.top : -m.left, at = along(m, vertical), from = !page ? at : going ? going.to : Math.round((at - edge) / page) * page + edge;       // a second swipe counts from where the first one goes
+    if (glide) stopGlide(true);
     tell(view.delegate(), "scrollViewWillBeginDragging:", view);
-    return { view, vertical, page, from, track: [[seconds(), at]] };
+    tick(true);
+    return { view, vertical, page, from, since: seconds(), start: at, pull: 0, finger: at, pending: 0, drawn: seconds(), track: [[seconds(), at]] };
   }
-  function follow(held, fraction) {              // a part of the visible length
-    const { view, vertical, page, from, track } = held, m = measure(view), at = along(m, vertical);
-    let to = at + fraction * visibleLength(m, vertical);
-    if (page) to = clamp(to, from - page, from + page);      // one video for each swipe
-    const offset = clamped(m, vertical, [m.x, m.y], to - at);
-    view.setContentOffset_animated_(offset, false);
-    track.push([seconds(), offset[vertical ? 1 : 0]]);
-    if (track.length > 40) track.splice(1, 1);   // (the first one is where it began)
+  let dragging = null;                           // what the frames move: the page that is held
+  function follow(held, strip, fraction) {       // strip: the finger's way; fraction: a part of the visible length. -> true: a video feed is on its way, the finger has done its part
+    const { view, vertical, page, from } = held, m = measure(view), by = fraction * visibleLength(m, vertical);
+    held.pull += strip; held.finger += by; held.pending += by;
+    held.track.push([seconds(), held.finger]);
+    if (held.track.length > 40) held.track.splice(1, 1);       // (the first one is where it began)
+    if (page && Math.abs(held.pull) >= CONFIG.commit) { const speed = speedOf(held.track); release(held, Math.sign(held.pull) * Math.max(Math.abs(speed), 1), seconds(), 0); return true; }
+    if (page) held.pending = clamp(held.pending, from - page - along(m, vertical), from + page - along(m, vertical));
+    dragging = held;
+    return false;
+  }
+  function dragFrame(now) {
+    const h = dragging;
+    if (h.coast) h.pending += h.coast * (now - h.drawn) * 1000;
+    const part = Math.abs(h.pending) < 0.4 ? 1 : 1 - Math.exp(-Math.max(0.004, now - h.drawn) / CONFIG.smooth), by = h.pending * part;
+    h.drawn = now;
+    if (!by) return;
+    h.pending -= by;
+    if (Math.abs(moveBy(h.view, h.vertical, by) - by) > 0.5) h.pending = 0;        // the end of the page
   }
   function speedOf(track) {                      // points per millisecond, as iOS counts it; 0 if the finger rested before it was lifted
-    const now = seconds(), recent = track.filter(([t]) => now - t <= 0.12), first = recent[0], last = recent[recent.length - 1];
+    const now = seconds(), recent = track.filter(([t]) => now - t <= 0.1), first = recent[0], last = recent[recent.length - 1];
     if (recent.length < 2 || now - last[0] > 0.08) return 0;
-    return clamp((last[1] - first[1]) / Math.max(8, (last[0] - first[0]) * 1000), -5, 5);
+    return clamp((last[1] - first[1]) / Math.max(16, (last[0] - first[0]) * 1000) * fling, -4, 4);
   }
   let told = 0;
   function release(held, speed, since, gaps, undo) {
-    const { view, vertical, page, from, track } = held;
+    const { view, vertical, page, from, start } = held, pending = held.pending;
+    dragging = null; held.pending = 0;
     latest = { target: { view, vertical }, at: seconds() };
-    if (!view.window()) return;
+    if (!view.window()) return tick(false);
     const m = measure(view), delegate = view.delegate(), at = along(m, vertical), rate = clamp(safely("rate", () => view.decelerationRate()) || 0.998, 0.9, 0.9995);
-    const moved = at - from, way = Math.abs(speed) > 0.15 ? Math.sign(speed) : Math.abs(moved) > page * 0.3 ? Math.sign(moved) : 0;
-    const to = page ? from + way * page : at + speed * rate / (1 - rate), wish = clamped(m, vertical, [m.x, m.y], to - at);
+    const moved = at + pending - from, way = Math.abs(speed) > 0.15 ? Math.sign(speed) : Math.abs(moved) > page * 0.3 ? Math.sign(moved) : 0;
+    const to = page ? from + way * page : at + pending + speed * rate / (1 - rate), wish = clamped(m, vertical, [m.x, m.y], to - at);
     let offset = wish, snaps = page > 0;
-    if (undo) { offset = clamped(m, vertical, [m.x, m.y], (page ? from : track[0][1]) - at); snaps = true; }
+    if (undo) { offset = clamped(m, vertical, [m.x, m.y], (page ? from : start) - at); snaps = true; }
     else safely("delegate", () => {
       if (!responds(delegate, ENDING)) return;
       const target = pointInMemory(wish);
@@ -483,40 +521,42 @@ function sideScroll(engine) {
       const chosen = target.read();
       if (chosen.every(Number.isFinite) && Math.abs(chosen[0] - wish[0]) + Math.abs(chosen[1] - wish[1]) > 1) { offset = clamped(measure(view), vertical, chosen, 0); snaps = true; }
     });
-    const left = offset[vertical ? 1 : 0] - at, goes = snaps || Math.abs(left) > 0.5;       // (a video that is there already is told, too: that starts it)
-    if (told++ < 30) log("swipe: " + nameOf(view) + (page ? " page " + Math.round(page) : "") + ", " + Math.round(track[0][1]) + " -> " + Math.round(at) + " -> " + Math.round(offset[vertical ? 1 : 0]) + ", speed " + speed.toFixed(2) + ", gaps " + gaps + (undo ? ", taken back by a press" : ""));
+    const end = offset[vertical ? 1 : 0], left = end - at, goes = snaps || Math.abs(left) > 0.5;       // (a video that is there already is told, too: that starts it)
+    if (told++ < 30) log("swipe: " + nameOf(view) + (page ? " page " + Math.round(page) : "") + ", " + Math.round(start) + " -> " + Math.round(at) + " -> " + Math.round(end) + ", speed " + speed.toFixed(2) + ", gaps " + gaps + (undo ? ", taken back by a press" : ""));
     tell(delegate, "scrollViewDidEndDragging:willDecelerate:", view, goes);
-    if (!goes) return;
+    if (!goes) return tick(false);
     tell(delegate, "scrollViewWillBeginDecelerating:", view);
-    if (snaps) settle(view, offset); else startGlide(view, vertical, left, rate, since);
+    if (snaps) return springTo(view, vertical, end, speed);
+    // What is left gets smaller by the same factor each millisecond: that is how iOS slows a page down.
+    glide = { view, vertical, to: end, total: left, done: 0, since, at: ms => left * (1 - Math.pow(rate, ms)), over: done => Math.abs(left - done) < 0.5 };
+    tick(true);
   }
-  function settle(view, offset) {                // about 0.3 s; the end is told once it is there
-    const mine = settling = { view };
-    view.setContentOffset_animated_(offset, true);
-    after(0.4, () => { if (settling === mine) { settling = null; endDeceleration(view); } });
+  // A critically damped spring that starts with the speed of the finger: no jolt when the page leaves the finger, and none at the end.
+  function springTo(view, vertical, to, speed) {
+    const from = along(measure(view), vertical), x = from - to, w = 2 * Math.PI / (CONFIG.spring * 1000), v = Math.sign(speed) === -Math.sign(x) ? clamp(speed, -Math.abs(x) * w, Math.abs(x) * w) : 0, c = v + w * x;       // (faster than that it would go past the video)
+    glide = { view, vertical, to, total: -x, done: 0, since: seconds(), spring: true, at: ms => (x + c * ms) * Math.exp(-w * ms) - x, over: (done, ms) => Math.abs(-x - done) < 0.5 || ms > 1500 };
+    tick(true);
   }
+  function settle(view, vertical, to) { if (glide) stopGlide(true); springTo(view, vertical, to, 0); }
   const endDeceleration = view => { if (view.window()) tell(view.delegate(), "scrollViewDidEndDecelerating:", view); };
-  function startGlide(view, vertical, left, rate, since) {
-    const link = cls("CADisplayLink").displayLinkWithTarget_selector_(listener, "sideScrollFrame:");
-    glide = { view, vertical, left, rate, since, done: 0, link };
-    link.addToRunLoop_forMode_(cls("NSRunLoop").mainRunLoop(), "kCFRunLoopCommonModes");
+  function frame() {
+    const now = seconds();
+    if (dragging) return dragFrame(now);
+    const g = glide;
+    if (!g) { if (!drag || !drag.held) tick(false); return; }
+    if (!g.view.window() || g.view.isTracking()) { glide = null; tick(false); return endDeceleration(g.view); }         // (a finger on the screen takes over)
+    const ms = (now - g.since) * 1000, over = g.over(g.at(ms), ms), done = over ? g.total : g.at(ms), by = done - g.done, could = moveBy(g.view, g.vertical, by);
+    g.done = done;
+    if (over || Math.abs(could - by) > 0.5) stopGlide();
   }
-  function glideFrame() {
+  function stopGlide(goesOn) {                   // on the way to a video it is put there, if no swipe follows at once
     const g = glide;
     if (!g) return;
-    if (!g.view.window() || g.view.isTracking()) return stopGlide();         // (a finger on the screen takes over)
-    // What is left gets smaller by the same factor each millisecond. Steps, not places: the app may add content above meanwhile.
-    const done = g.left * (1 - Math.pow(g.rate, (seconds() - g.since) * 1000)), m = measure(g.view), to = clamped(m, g.vertical, [m.x, m.y], done - g.done);
-    const wanted = along(m, g.vertical) + done - g.done, hit = Math.abs(to[g.vertical ? 1 : 0] - wanted) > 0.01;
-    g.view.setContentOffset_animated_(to, false);
-    g.done = done;
-    if (hit || Math.abs(g.left - done) < 0.5) stopGlide();
-  }
-  function stopGlide() {                         // true: the page was moving
-    const g = glide, s = settling;
-    glide = null; settling = null;
-    if (g) { g.link.invalidate(); endDeceleration(g.view); } else if (s) endDeceleration(s.view);
-    return !!(g || s);
+    glide = null;
+    if (!goesOn) tick(false);
+    if (!g.view.window()) return;
+    if (g.spring && !goesOn && g.done !== g.total) moveBy(g.view, g.vertical, g.total - g.done);
+    endDeceleration(g.view);
   }
 
   const ENDING = "scrollViewWillEndDragging:withVelocity:targetContentOffset:";
@@ -540,12 +580,12 @@ function sideScroll(engine) {
     }
     tell(delegate, "scrollViewDidEndDragging:willDecelerate:", view, true);
     tell(delegate, "scrollViewWillBeginDecelerating:", view);
-    settle(view, offset);
+    settle(view, vertical, offset[vertical ? 1 : 0]);
   }
 
   // ---------------- like and pause ----------------
   const BUNDLE = String(cls("NSBundle").mainBundle().bundleIdentifier()), starts = (...ids) => ids.some(id => BUNDLE.startsWith(id));
-  const VIDEO_APP = starts("com.zhiliaoapp.musically", "com.ss.iphone.ugc"), YOUTUBE = starts("com.google.ios.youtube");
+  const VIDEO_APP = starts("com.zhiliaoapp.musically", "com.ss.iphone.ugc"), YOUTUBE = starts("com.google.ios.youtube"), INSTAGRAM = starts("com.burbn.instagram");
   // If no gesture is found: what the apps call themselves for a double tap, from the nearest responder outwards.
   const LIKES = [["gestureController:didObserveDoubleTap:", null, null], ["_handleDoubleTapGesture:", null], ["_onDoubleTap:", null], ["onVideoPlayerViewDoubleClicked:", null]];
   const nameOf = o => String(o.class());
@@ -607,7 +647,29 @@ function sideScroll(engine) {
   // While a video is paused, apps show something else in its middle: a play button, or a layer of their own. A finger would
   // press that, so this does, too. If there is nothing to press, the gesture that has paused it gets another tap.
   let pausedBy = null;
+  // Instagram's Reels can be asked whether they play. So the tap is tried first, because it brings Instagram's own play button,
+  // and if that has not changed anything the Reel is told directly. (Names and reasons as observed by ScrollParty:
+  // https://github.com/surajladdagiri/ScrollParty; 7 is a tap of the user, 1 is ordinary playing.)
+  const REELS = ["IGSundialViewerVideoCell", "IGSundialViewerCarouselCell", "IGSundialViewerPhotoCell"];
+  function reel() {
+    if (!INSTAGRAM) return null;
+    let best = null, most = window.bounds()[2] * window.bounds()[3] * 0.4;
+    for (const name of REELS) for (const v of cls(name) ? views(name) : []) { const size = same(v.window(), window) ? visibleArea(v, window) : 0; if (size > most && isVisible(v)) { best = v; most = size; } }
+    return best && ["isPlaying", "playWithReason:", "pauseWithReason:"].every(sel => responds(best, sel)) ? best : null;
+  }
+  let reelTurn = 0;
+  function pauseReel(cell) {
+    const was = !!cell.isPlaying(), chain = underMiddle(), mine = ++reelTurn, tapped = tapMiddle(1, chain);
+    const check = () => {
+      if (mine !== reelTurn || !cell.window() || !!cell.isPlaying() !== was) return;
+      if (was) cell.pauseWithReason_(7); else cell.playWithReason_(1);
+      log("reel: " + (was ? "paused" : "played") + " directly" + (tapped ? ", the tap did nothing" : ""));
+    };
+    if (tapped) after(0.3, check); else check();
+  }
   function pauseVideo() {
+    const cell = safely("reel", reel);
+    if (cell) return pauseReel(cell);
     const chain = underMiddle(), H = window.bounds()[3], before = pausedBy && same(safely("paused", () => pausedBy.view().window()), window) ? pausedBy : null;
     pausedBy = null;
     if (before || fillsScreen(chain)) {
@@ -674,7 +736,7 @@ function sideScroll(engine) {
   const listener = newClass(LISTENER, "NSObject", {
     "sideScrollWake:": ["v24@0:8@16", () => activate()],
     "sideScrollSleep:": ["v24@0:8@16", () => halt("stopped")],
-    "sideScrollFrame:": ["v24@0:8@16", () => glideFrame()],
+    "sideScrollFrame:": ["v24@0:8@16", () => frame()],
     [HID_EVENT]: ["v32@0:8^v16^v24", (self, orig, service, event) => stripEvent(event)],
   }).alloc().init();
   const NOTES = { UIApplicationDidBecomeActiveNotification: "sideScrollWake:", UISceneDidActivateNotification: "sideScrollWake:", UIWindowDidBecomeKeyNotification: "sideScrollWake:", UIApplicationWillResignActiveNotification: "sideScrollSleep:" };
@@ -689,7 +751,7 @@ function sideScroll(engine) {
     halt("stopped"); dropToast();
     if (anchor) safely("anchor", () => anchor.removeFromSuperview());
   });
-  onPrefs(() => { mode = modeNow(); zone = zoneNow(); });
+  onPrefs(settings);
   listen(true);
   every(0.5, watch);
   after(0, () => activate());                    // jinsb comes in when the app is active already
