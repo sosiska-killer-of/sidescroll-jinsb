@@ -17,6 +17,16 @@ Injection lasts until the app is closed.
 
 For Feather and other signers there is a [dylib](dylib/README.md) with the same behaviour, which needs no jinsb.
 
+## Gravity
+
+This source also ships a **Gravity** SpringBoard tweak (section "Fun"). Shake the phone on the Home
+Screen (or, optionally, two-finger double-tap) and the icons drop, collide and roll with the phone's
+tilt; shake again or wait out the time limit to send them home. Widgets stay put and a respring ends
+the effect. Triggers and physics are in the tweak's settings in jinsb.
+
+`gravity.js` is **GPL-3.0**, derived from Jamie's [Gravity tweak](https://github.com/jamie950315/jinsb-tweaks);
+see `LICENSE-GPL-3.0.txt`. The rest of this repository stays MIT.
+
 ## Controls
 
 | Gesture | Action |
