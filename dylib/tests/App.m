@@ -7,7 +7,7 @@
 static void (*strip)(const char *), (*press)(int); static BOOL (*running)(void); static NSString *(*toast)(void);
 static int gBad, gDone; static NSMutableArray<NSString *> *gHeard;
 #define CHECK(what, ok) do { gDone++; BOOL good = (ok); if (!good) gBad++; fprintf(stderr, "%s %s\n", good ? "ok  " : "FAIL", [(what) UTF8String]); } while (0)
-#define NEAR(what, a, b) do { double x = (a), y = (b); CHECK(([NSString stringWithFormat:@"%@ (%.1f, expected %.1f)", what, x, y]), fabs(x - y) < 1); } while (0)
+#define NEAR(what, a, b) do { double got_ = (a), want_ = (b); CHECK(([NSString stringWithFormat:@"%@ (%.2f, expected %.2f)", what, got_, want_]), fabs(got_ - want_) < 0.4); } while (0)
 static void pass(double s) { NSDate *end = [NSDate dateWithTimeIntervalSinceNow:s]; while (end.timeIntervalSinceNow > 0) CFRunLoopRunInMode(kCFRunLoopDefaultMode, fmin(0.005, end.timeIntervalSinceNow), false); }
 static void hid(double y, const char *phase, int touch) { char t[200]; snprintf(t, sizeof t, "Phase: %s\nNormalizedPositionY: %f\nTouch: %d\nChildEvents:\n Phase: Ended", phase, y, touch); strip(t); }
 static void swipe(double from, double way) { hid(from, "Began", 1); for (int i = 1; i <= 10; i++) { pass(0.012); hid(from + way * i / 10, "Changed", 1); } }
@@ -65,7 +65,17 @@ __attribute__((objc_runtime_name("_TtC23IGSundialPlaybackToggle27IGSundialPlayba
     [self performSelector:getenv("SS_SHOT") ? @selector(shot) : @selector(run) withObject:nil afterDelay:1]; return YES;
 }
 - (void)shot { [self.root show:self.root.view.bounds.size.height count:5 paging:YES]; press(0); pass(1.7); press(1); }       // the settings, for a picture
+- (void)look {                                   // how this iOS keeps the targets of a gesture, and what a physical button looks like
+    void (^dump)(Class) = ^(Class c) { unsigned n = 0; Method *m = class_copyMethodList(c, &n); NSMutableArray *a = [NSMutableArray array]; for (unsigned i = 0; i < n; i++) [a addObject:[NSString stringWithFormat:@"%s %s", sel_getName(method_getName(m[i])), method_getTypeEncoding(m[i])]]; free(m); Ivar *v = class_copyIvarList(c, &n); NSMutableArray *b = [NSMutableArray array]; for (unsigned i = 0; i < n; i++) [b addObject:[NSString stringWithFormat:@"%s %s", ivar_getName(v[i]), ivar_getTypeEncoding(v[i])]]; free(v); fprintf(stderr, "LOOK %s: %s | %s\n", class_getName(c), [a componentsJoinedByString:@"; "].UTF8String, [b componentsJoinedByString:@"; "].UTF8String); };
+    UITapGestureRecognizer *g = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(description)]; id t = nil; @try { t = [g valueForKey:@"_targets"]; } @catch (NSException *e) { fprintf(stderr, "LOOK no _targets: %s\n", e.reason.UTF8String); }
+    fprintf(stderr, "LOOK targets: %s %s\n", class_getName([t class]), [t description].UTF8String); for (id x in t) { dump([x class]); break; }
+    unsigned n = 0; Ivar *v = class_copyIvarList(UIGestureRecognizer.class, &n); for (unsigned i = 0; i < n; i++) fprintf(stderr, "LOOK ivar %s %.80s\n", ivar_getName(v[i]), ivar_getTypeEncoding(v[i])); free(v);
+    Method *m = class_copyMethodList(UIGestureRecognizer.class, &n); for (unsigned i = 0; i < n; i++) { const char *s = sel_getName(method_getName(m[i])); if (strcasestr(s, "target") || strcasestr(s, "action") || strcasestr(s, "state")) fprintf(stderr, "LOOK method %s %s\n", s, method_getTypeEncoding(m[i])); } free(m);
+    fprintf(stderr, "LOOK _touchesEvent %d\n", [UIApplication.sharedApplication respondsToSelector:NSSelectorFromString(@"_touchesEvent")]);
+    Class capture = NSClassFromString(@"AVCaptureEventInteraction"); UIView *view = [UIView new]; id i = [[capture alloc] performSelector:NSSelectorFromString(@"initWithEventHandler:") withObject:^(id e) {}]; if (i) [view addInteraction:i]; for (id x in view.interactions) fprintf(stderr, "LOOK interaction %s %s\n", class_getName([x class]), [x respondsToSelector:NSSelectorFromString(@"_configurations")] ? [[[x valueForKey:@"_configurations"] description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String : "-");
+}
 - (void)run {
+    [self look];
     CHECK(@"the dylib is there", strip && press && running && toast); if (!strip) exit(1); CHECK(@"it listens", running());
     for (NSString *k in @[@"deadZone", @"speed", @"glide", @"fresh", @"pages", @"inverted"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:[@"SideScrollTweak." stringByAppendingString:k]];
     Root *r = self.root; double H = r.view.bounds.size.height, W = r.view.bounds.size.width, y = 0;
