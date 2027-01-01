@@ -433,7 +433,7 @@ static BOOL tiktok(void) { return NSClassFromString(@"AWEPlayInteractionViewCont
 - (NSString *)toastText { return _toast.window ? _toast.text : nil; }
 - (BOOL)isRunning { return _state == Running; }
 - (UIView *)place { return _anchor.superview; }
-- (void)fail { [self halt:Failed]; [self failed:@"test"]; }
+- (void)fail { [self halt:Failed]; }
 #endif
 @end
 
