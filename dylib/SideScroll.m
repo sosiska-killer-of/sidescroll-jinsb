@@ -87,7 +87,7 @@ static SideScroll *gSelf;
     // hardware
     void *_client; BOOL _listening, _opening; uint32_t (*_eventType)(void *); dispatch_queue_t _queue; AVCaptureSession *_session; AVCaptureEventInteraction *_press; NSUInteger _generation;
     // where
-    __weak UIWindow *_window; __weak UIView *_host; SSAnchor *_anchor; int _retries; BOOL _asked, _warned;
+    __weak UIWindow *_window; __weak UIView *_host; SSAnchor *_anchor; int _retries, _fails; double _failedAt; BOOL _asked, _warned;
     // the finger
     ss_strip _strip; ss_clicks _clicks; SSDrag *_drag; double _lastTap, _pressedAt, _sensitivity; NSUInteger _clickTurn; BOOL _pressIgnored, _panelShown; long _seen, _reports;
     // the page
@@ -96,7 +96,7 @@ static SideScroll *gSelf;
     __weak UIGestureRecognizer *_pausedBy; NSUInteger _reelTurn, _toastTurn; UILabel *_toast; double _moreAt, _moreSize;
 }
 + (void)begin {
-    gSelf = [SideScroll new]; SSLog(@"loaded into %@, iOS %@", NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion);
+    gSelf = [SideScroll new]; SSLog(@"%s, loaded into %@, iOS %@", SS_VERSION, NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion);
     replace(UIWindow.class, @selector(sendEvent:), ss_sendEvent, &orig_sendEvent); replace(UITapGestureRecognizer.class, @selector(locationInView:), ss_location, &orig_location); replace(UITapGestureRecognizer.class, @selector(state), ss_state, &orig_state);
     NSNotificationCenter *c = NSNotificationCenter.defaultCenter; for (NSNotificationName n in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification, UIWindowDidBecomeKeyNotification]) [c addObserver:gSelf selector:@selector(wake) name:n object:nil];
     [c addObserver:gSelf selector:@selector(sleep) name:UIApplicationWillResignActiveNotification object:nil]; [c addObserver:gSelf selector:@selector(settings) name:SSChanged object:nil];
@@ -104,7 +104,7 @@ static SideScroll *gSelf;
 }
 - (instancetype)init { if ((self = [super init])) { _queue = dispatch_queue_create("SideScroll.session", DISPATCH_QUEUE_SERIAL); double s = [NSUserDefaults.standardUserDefaults doubleForKey:@"SideScrollTweak.sensitivity.scroll"]; _sensitivity = s >= 0.01 && s <= 2.5 ? s : 1; [self settings]; } return self; }
 - (void)settings { _set = SSLoad(); }
-- (void)wake { _retries = 0; [self activate]; }
+- (void)wake { _retries = _fails = 0; [self activate]; }
 - (void)sleep { [self halt:Stopped]; }
 
 // ================ hardware ================
@@ -159,7 +159,7 @@ static SideScroll *gSelf;
     if (_opening || (_state != Starting && _state != Running)) return; AVCaptureSession *s = _session; BOOL whole = s.connections.count == 1 && !s.connections[0].enabled;
     if (whole && s.interrupted) { if (_state == Running) { _state = Starting; [self cancelInput]; SSLog(@"interrupted"); } }
     else if (whole && s.running) { if (_state == Starting) { _state = Running; SSLog(@"running"); } }
-    else { [self halt:Failed]; __weak typeof(self) weak = self; dispatch_async(_queue, ^{ typeof(self) me = weak; if (me) me->_session = nil; }); [self toast:@"SideScroll unavailable (camera session)"]; }
+    else { [self halt:Failed]; __weak typeof(self) weak = self; dispatch_async(_queue, ^{ typeof(self) me = weak; if (me) me->_session = nil; }); [self failed:@"camera session"]; }
 #endif
 }
 
@@ -168,16 +168,19 @@ static SideScroll *gSelf;
     NSMutableArray<UIWindowScene *> *scenes = [NSMutableArray array]; for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class] && s.activationState == UISceneActivationStateForegroundActive) [scenes addObject:(UIWindowScene *)s];
     for (UIWindowScene *s in scenes) if (s.keyWindow) return s.keyWindow; for (UIWindowScene *s in scenes) for (UIWindow *w in s.windows) if (!w.hidden && w.windowLevel == UIWindowLevelNormal) return w; return nil;
 }
-- (UIViewController *)top:(UIWindow *)w {          // the visible leaf: presses reach an interaction inside it only, not one in a container around it
+// The visible leaf: presses reach an interaction inside it only, not one in a container around it. But it has to be the screen: a feed has
+// view controllers in its cells, too (Instagram's Stories), and what is in there leaves with the first swipe. Or it is a page beside this one.
+- (UIViewController *)top:(UIWindow *)w {
     UIViewController *at = w.rootViewController;
     for (int depth = 0; at && depth < 64; depth++) {
         UIViewController *over = at.presentedViewController, *inner = nil; if (over && !over.beingDismissed) { at = over; continue; }
         if ([at isKindOfClass:UINavigationController.class]) inner = ((UINavigationController *)at).topViewController; else if ([at isKindOfClass:UITabBarController.class]) inner = ((UITabBarController *)at).selectedViewController;
-        if (!inner) for (UIViewController *c in at.childViewControllers.reverseObjectEnumerator) if (c.viewLoaded && c.view.window && !c.view.hidden) { inner = c; break; }
+        if (!inner) for (UIViewController *c in at.childViewControllers.reverseObjectEnumerator) if (c.viewLoaded && c.view.window == w && !c.view.hidden && areaIn(c.view, w) >= w.bounds.size.width * w.bounds.size.height * 0.5) { inner = c; break; }
         if (!inner) return at; at = inner;
     }
     return at;
 }
+- (void)failed:(NSString *)why { _failedAt = now(); SSLog(@"failed: %@", why); if (!_fails++) [self toast:[NSString stringWithFormat:@"SideScroll unavailable (%@)", why]]; }       // (watch tries again)
 - (void)warn:(NSString *)text { if (_warned) return; _warned = YES; SSLog(@"%@", text); [self toast:text]; }
 - (void)activate {
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
@@ -191,12 +194,14 @@ static SideScroll *gSelf;
     if (access != AVAuthorizationStatusAuthorized) { [self warn:@"SideScroll needs camera access in Settings"]; return; }
 #endif
     if (!_anchor) { _anchor = [SSAnchor new]; _anchor.backgroundColor = UIColor.clearColor; } _anchor.frame = view.bounds; _anchor.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; [view insertSubview:_anchor atIndex:0]; _window = gWindow = w; _host = view;
-    @try { [self startIn:_anchor]; SSLog(@"started in %@", nameOf(view)); } @catch (NSException *e) { [self halt:Failed]; SSLog(@"start: %@", e.reason); [self toast:[NSString stringWithFormat:@"SideScroll unavailable (%@)", e.reason]]; }
+    @try { [self startIn:_anchor]; SSLog(@"started in %@", nameOf(view)); } @catch (NSException *e) { [self halt:Failed]; [self failed:e.reason]; }
 }
 - (void)watch {                                   // the session, and the top view controller after pushes, pops and presentations
-    if ((_state != Running && _state != Starting) || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (_state == Running) _fails = 0; else if (_state == Failed && _fails < 8 && now() - _failedAt > 2) { SSLog(@"trying again"); [self activate]; return; }
+    if (_state != Running && _state != Starting) return;
     [self followSession]; if (_state != Running && _state != Starting) return;
-    UIView *view = [self top:_window].viewIfLoaded; if (view && _anchor.superview != view) { [self halt:Stopped]; [self wake]; }
+    UIView *view = [self top:_window].viewIfLoaded; if (view && _anchor.superview != view) { SSLog(@"another screen: %@", nameOf(view)); [self halt:Stopped]; [self wake]; }
 }
 
 // ================ the finger ================
@@ -281,8 +286,9 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
     if (v.contentSize.height + i.top + i.bottom > v.bounds.size.height + 1) { *vertical = YES; return YES; } if (v.contentSize.width + i.left + i.right > v.bounds.size.width + 1) { *vertical = NO; return YES; } return NO;
 }
 - (UIScrollView *)target:(BOOL *)vertical {        // vertical content under the middle of the screen, then the largest vertical one, so a carousel inside a feed does not win
-    UIWindow *w = _window; UIScrollView *under = nil; BOOL way = YES;
-    for (UIView *v = [self underMiddle].firstObject; v; v = v.superview) if ([v isKindOfClass:UIScrollView.class] && scrolls((id)v, &way) && areaIn(v, w) > 0) { if (way) { *vertical = YES; return (id)v; } under = under ?: (id)v; }
+    UIWindow *w = _window; UIScrollView *under = nil; BOOL way = YES; NSMutableArray<UIScrollView *> *chain = [NSMutableArray array]; double largest = 0;
+    for (UIView *v = [self underMiddle].firstObject; v; v = v.superview) if ([v isKindOfClass:UIScrollView.class] && scrolls((id)v, &way) && areaIn(v, w) > 0) { if (way) { [chain addObject:(id)v]; largest = fmax(largest, areaIn(v, w)); } else under = under ?: (id)v; }
+    if (largest >= w.bounds.size.width * w.bounds.size.height * 0.25) for (UIScrollView *v in chain) if (areaIn(v, w) >= largest * 0.6) { *vertical = YES; return v; }       // not a box inside a post that scrolls a little
     __block UIScrollView *tall = nil, *wide = nil; __block double most = 0, widest = 0;
     visit(w, ^(UIView *v) { BOOL up = YES; if (![v isKindOfClass:UIScrollView.class] || !scrolls((id)v, &up)) return; double a = areaIn(v, w); if (up && a > most) { most = a; tall = (id)v; } else if (!up && a > widest) { widest = a; wide = (id)v; } });
     *vertical = tall != nil; return tall ?: under ?: wide;
