@@ -35,6 +35,29 @@ GRAVITY_PREFS = [
 ]
 
 
+ANICLOCK_VERSION = "0.1.0"
+ANICLOCK_PREFS = [
+    {"key": "style", "title": "Animation: rainbow, bounce or pulse", "kind": "slider", "default": 0, "min": 0, "max": 2, "step": 1},
+    {"key": "scale", "title": "Size (%)", "kind": "slider", "default": 100, "min": 50, "max": 200, "step": 5},
+    {"key": "yOffset", "title": "Vertical offset", "kind": "slider", "default": 0, "min": -120, "max": 120, "step": 5},
+    {"key": "h24", "title": "24-hour time", "kind": "switch", "default": False},
+    {"kind": "note", "title": "Replaces the Lock Screen clock with animated digits. No character art is bundled; supply your own licensed frames to change the look. The switch restores the stock clock. Hooks the Lock Screen — a bad hook can restart SpringBoard; if the clock breaks, toggle it off or respring."},
+]
+
+
+def aniclock_package() -> dict:
+    return {
+        "id": "com.sidescroll.aniclock",
+        "name": "AniClock",
+        "version": ANICLOCK_VERSION,
+        "author": "original (MIT)",
+        "section": "Lock Screen",
+        "description": "An animated Lock Screen clock: the stock time becomes per-digit animated glyphs (rainbow, bounce or pulse). Asset-free; drop in your own frames for a character look.",
+        "prefs": ANICLOCK_PREFS,
+        "script": (HERE / "aniclock.js").read_text(encoding="utf-8"),
+    }
+
+
 def gravity_package() -> dict:
     return {
         "id": "com.sidescroll.gravity",
@@ -67,7 +90,7 @@ def build() -> dict:
                 "script": script,
             }
             for key, (name, bundle) in apps.items()
-        ] + [gravity_package()],
+        ] + [gravity_package(), aniclock_package()],
     }
 
 
