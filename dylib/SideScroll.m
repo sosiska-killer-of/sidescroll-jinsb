@@ -275,9 +275,9 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
 - (UIScrollView *)target:(BOOL *)vertical {        // vertical content under the middle of the screen, then the largest vertical one, so a carousel inside a feed does not win
     UIWindow *w = _window; UIScrollView *under = nil; BOOL way = YES;
     for (UIView *v = [self underMiddle].firstObject; v; v = v.superview) if ([v isKindOfClass:UIScrollView.class] && scrolls((id)v, &way) && areaIn(v, w) > 0) { if (way) { *vertical = YES; return (id)v; } under = under ?: (id)v; }
-    __block UIScrollView *best[2] = { nil, nil }; __block double area[2] = { 0, 0 };
-    visit(w, ^(UIView *v) { BOOL up = YES; if (![v isKindOfClass:UIScrollView.class] || !scrolls((id)v, &up)) return; double a = areaIn(v, w); if (a > area[up]) { area[up] = a; best[up] = (id)v; } });
-    *vertical = best[1] != nil; return best[1] ?: under ?: best[0];
+    __block UIScrollView *tall = nil, *wide = nil; __block double most = 0, widest = 0;
+    visit(w, ^(UIView *v) { BOOL up = YES; if (![v isKindOfClass:UIScrollView.class] || !scrolls((id)v, &up)) return; double a = areaIn(v, w); if (up && a > most) { most = a; tall = (id)v; } else if (!up && a > widest) { widest = a; wide = (id)v; } });
+    *vertical = tall != nil; return tall ?: under ?: wide;
 }
 - (SSHeld *)grab:(UIScrollView *)v vertical:(BOOL)vertical {
     SSHeld *h = [SSHeld new]; h->view = v; h->vertical = vertical; _pausedBy = nil; double all = visibleLength(v, vertical), full = vertical ? v.bounds.size.height : v.bounds.size.width, at = along(v, vertical), edge = vertical ? -insets(v).top : -insets(v).left;
@@ -338,7 +338,7 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
     for (int n = 0; open.count && n < 200 && !pages; n++) { UIViewController *c = open[0]; [open removeObjectAtIndex:0]; if ([c isKindOfClass:UIPageViewController.class] && ((UIPageViewController *)c).dataSource && c.viewLoaded && c.view.window == _window && isVisible(c.view)) pages = (id)c; [open addObjectsFromArray:c.childViewControllers]; if (c.presentedViewController && c.presentedViewController.presentingViewController == c) [open addObject:c.presentedViewController]; }
     UIViewController *from = pages.viewControllers.firstObject; if (!from) return; UIViewController *next = forward ? [pages.dataSource pageViewController:pages viewControllerAfterViewController:from] : [pages.dataSource pageViewController:pages viewControllerBeforeViewController:from]; if (!next) return;
     id<UIPageViewControllerDelegate> d = pages.delegate; if ([d respondsToSelector:@selector(pageViewController:willTransitionToViewControllers:)]) [d pageViewController:pages willTransitionToViewControllers:@[next]];
-    [pages setViewControllers:@[next] direction:forward ? UIPageViewControllerNavigationDirectionForward : UIPageViewControllerNavigationDirectionReverse animated:YES completion:^(BOOL done) { if ([d respondsToSelector:@selector(pageViewController:didFinishAnimating:previousViewControllers:transitionCompleted:)]) [d pageViewController:pages didFinishAnimating:done previousViewControllers:@[from] transitionCompleted:done]; }];
+    __weak UIPageViewController *weak = pages; [pages setViewControllers:@[next] direction:forward ? UIPageViewControllerNavigationDirectionForward : UIPageViewControllerNavigationDirectionReverse animated:YES completion:^(BOOL done) { UIPageViewController *pages = weak; if (pages && [d respondsToSelector:@selector(pageViewController:didFinishAnimating:previousViewControllers:transitionCompleted:)]) [d pageViewController:pages didFinishAnimating:done previousViewControllers:@[from] transitionCompleted:done]; }];
 }
 
 // ================ like and pause ================

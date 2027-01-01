@@ -36,7 +36,7 @@ static double current(NSInteger i) { SSSettings s = SSLoad(); const double v[] =
 }
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title = @"SideScroll"; self.tableView.allowsSelection = YES;
-    __weak typeof(self) weak = self; self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithSystemItem:UIBarButtonSystemItemDone primaryAction:[UIAction actionWithHandler:^(UIAction *a) { [weak dismissViewControllerAnimated:YES completion:nil]; }]];
+    __weak typeof(self) weak = self; self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone primaryAction:[UIAction actionWithHandler:^(UIAction *a) { [weak dismissViewControllerAnimated:YES completion:nil]; }]];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s ? 2 : (NSInteger)(sizeof kRows / sizeof *kRows); }
