@@ -4,7 +4,7 @@
 #include <dlfcn.h>
 #include <objc/runtime.h>
 
-static void (*strip)(const char *), (*press)(int); static BOOL (*running)(void); static NSString *(*toast)(void);
+static void (*strip)(const char *), (*press)(int); static BOOL (*running)(void); static UIView *(*place)(void); static void (*fail)(void); static NSString *(*toast)(void);
 static int gBad, gDone; static NSMutableArray<NSString *> *gHeard;
 #define CHECK(what, ok) do { gDone++; BOOL good = (ok); if (!good) gBad++; fprintf(stderr, "%s %s\n", good ? "ok  " : "FAIL", [(what) UTF8String]); } while (0)
 #define NEAR(what, a, b) do { double got_ = (a), want_ = (b); CHECK(([NSString stringWithFormat:@"%@ (%.2f, expected %.2f)", what, got_, want_]), fabs(got_ - want_) < 0.4); } while (0)
@@ -55,13 +55,29 @@ __attribute__((objc_runtime_name("_TtC23IGSundialPlaybackToggle27IGSundialPlayba
 - (IGSundialViewerVideoCell *)reel { return (id)self.list.visibleCells.firstObject; }
 @end
 
+// Like Instagram's Home: Stories with a view controller of their own in the first cell, then posts of different heights, some with a box that
+// scrolls a little by itself, and another page beside it.
+@interface Home : UITableViewController
+@property UIViewController *stories;
+@end
+@implementation Home
+- (void)viewDidLoad { [super viewDidLoad]; self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone; self.stories = [UIViewController new]; [self addChildViewController:self.stories]; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 200; }
+- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)p { return p.row ? 500 + p.row % 3 * 60 : 120; }
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil]; double W = t.bounds.size.width;
+    if (!p.row) { self.stories.view.frame = CGRectMake(0, 0, W, 120); [c.contentView addSubview:self.stories.view]; return c; }
+    UIScrollView *box = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 20, W, 440)]; box.contentSize = CGSizeMake(W, 460); box.backgroundColor = UIColor.grayColor; [c.contentView addSubview:box]; return c;
+}
+@end
+
 @interface App : UIResponder <UIApplicationDelegate>
 @property (nonatomic) UIWindow *window; @property Root *root;
 @end
 @implementation App
 - (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds]; self.root = [Root new]; self.window.rootViewController = self.root; [self.window makeKeyAndVisible];
-    strip = dlsym(RTLD_DEFAULT, "SSTestStrip"); press = dlsym(RTLD_DEFAULT, "SSTestPress"); running = dlsym(RTLD_DEFAULT, "SSTestRunning"); toast = dlsym(RTLD_DEFAULT, "SSTestToast");
+    strip = dlsym(RTLD_DEFAULT, "SSTestStrip"); press = dlsym(RTLD_DEFAULT, "SSTestPress"); running = dlsym(RTLD_DEFAULT, "SSTestRunning"); toast = dlsym(RTLD_DEFAULT, "SSTestToast"); place = dlsym(RTLD_DEFAULT, "SSTestPlace"); fail = dlsym(RTLD_DEFAULT, "SSTestFail");
     [self performSelector:getenv("SS_SHOT") ? @selector(shot) : @selector(run) withObject:nil afterDelay:1]; return YES;
 }
 - (void)shot { [self.root show:self.root.view.bounds.size.height count:5 paging:YES]; press(0); pass(1.7); press(1); }       // the settings, for a picture
@@ -95,6 +111,11 @@ __attribute__((objc_runtime_name("_TtC23IGSundialPlaybackToggle27IGSundialPlayba
     pass(1); click(0.8); CHECK(([NSString stringWithFormat:@"a hold reverses: %@", toast()]), [toast() isEqual:@"Direction reversed"]); pass(0.3); click(0.8); CHECK(@"... and back", [toast() isEqual:@"Direction normal"]);
     press(0); pass(1.7); press(1); pass(1.2); UINavigationController *n = (id)r.presentedViewController; CHECK(@"a long hold opens the settings", [n isKindOfClass:UINavigationController.class] && [nameOfClass(n.topViewController) isEqual:@"SSPanel"]); CHECK(@"... and it listens there", running());
     [r dismissViewControllerAnimated:NO completion:nil]; pass(1.2); y = r.list.contentOffset.y; swipe(0.3, -0.2); lift(); pass(1); NEAR(@"back in the app it goes on", r.list.contentOffset.y, y + H);
+    UIViewController *pages = [UIViewController new], *beside = [UIViewController new]; Home *home = [Home new]; self.window.rootViewController = pages;
+    for (UIViewController *c in @[home, beside]) { [pages addChildViewController:c]; c.view.frame = CGRectMake(c == home ? 0 : W, 0, W, H); [pages.view addSubview:c.view]; [c didMoveToParentViewController:pages]; } pass(1.5);
+    CHECK(([NSString stringWithFormat:@"Home: it sits in the feed, not in the Stories or the page beside it: %@", nameOfClass(place())]), place() == home.view && running());
+    for (int i = 1; i <= 6; i++) { y = home.tableView.contentOffset.y; swipe(0.3, -0.45); lift(); pass(1.6); CHECK(([NSString stringWithFormat:@"Home: swipe %d scrolls the feed (%.0f -> %.0f)", i, y, home.tableView.contentOffset.y]), home.tableView.contentOffset.y > y + 200 && running() && place().window); }
+    fail(); CHECK(@"a start that failed", !running()); pass(3.2); y = home.tableView.contentOffset.y; swipe(0.3, -0.45); lift(); pass(1); CHECK(@"... is tried again by itself", running() && home.tableView.contentOffset.y > y + 200);
     if (gBad) fprintf(stderr, "%d of %d FAILED\n", gBad, gDone); else fprintf(stderr, "ALL GOOD: %d checks\n", gDone); exit(gBad != 0);
 }
 @end

@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p out
-flags=(-fobjc-arc -fmodules -O2 -Wall -Wextra -Wno-unused-parameter -Wno-undeclared-selector -Werror=implicit-function-declaration -Werror=objc-method-access)
+flags=("-DSS_VERSION=\"$(cat VERSION)\"" -fobjc-arc -fmodules -O2 -Wall -Wextra -Wno-unused-parameter -Wno-undeclared-selector -Werror=implicit-function-declaration -Werror=objc-method-access)
 frameworks=(-framework UIKit -framework Foundation -framework AVFoundation -framework AVKit -framework QuartzCore -framework CoreGraphics)
 if [ "${1:-}" = test ]; then
   sdk=(xcrun --sdk iphonesimulator clang -target "$(uname -m)-apple-ios18.0-simulator")

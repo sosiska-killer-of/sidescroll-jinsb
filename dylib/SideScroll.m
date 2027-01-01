@@ -432,6 +432,8 @@ static BOOL tiktok(void) { return NSClassFromString(@"AWEPlayInteractionViewCont
 #ifdef SS_TEST
 - (NSString *)toastText { return _toast.window ? _toast.text : nil; }
 - (BOOL)isRunning { return _state == Running; }
+- (UIView *)place { return _anchor.superview; }
+- (void)fail { [self halt:Failed]; [self failed:@"test"]; }
 #endif
 @end
 
@@ -444,5 +446,7 @@ __attribute__((constructor)) static void start(void) { dispatch_async(dispatch_g
 void SSTestStrip(const char *text) { [gSelf report:@(text)]; }
 void SSTestPress(int phase) { [gSelf pressEvent:(AVCaptureEventPhase)phase]; }
 BOOL SSTestRunning(void) { return [gSelf isRunning]; }
+UIView *SSTestPlace(void) { return [gSelf place]; }
+void SSTestFail(void) { [gSelf fail]; }
 NSString *SSTestToast(void) { return [gSelf toastText]; }
 #endif
