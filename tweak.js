@@ -15,7 +15,10 @@
 // ---------------- settings (Config.swift) ----------------
 const CONFIG = {
   click: "pause", doubleClick: "like", doubleTap: "like", longClick: "reverseDirection", tripleClick: "toggleEnabled",      // or "none"
-  tapTime: 0.3, tapGap: 0.35, tapTravel: 0.02,   // a tap on the strip: how long, how far apart, how much movement
+  tapTime: 0.3, tapGap: 0.35, tapTravel: 0.03,   // a tap on the strip: how long, how far apart, how much movement
+  deadZone: 8,                                   // how far a swipe has to go before anything moves, in percent of the strip (a setting, too)
+  swipeTime: 0.3, rest: 0.25, still: 0.012,      // ... within this time; a finger that moves less than `still` for `rest` seconds has to start again, half as far
+  undo: 0.35,                                    // a press this soon after the page began to move takes that back: the finger only rolled
   gap: 0.05,                                     // the strip loses the finger for a moment now and then: shorter than this it was not lifted
   clickInterval: 0.3, longPress: 0.6, sensitivityHold: 0.35, sensitivityDrag: 0.035, sensitivityMin: 0.01, sensitivityMax: 2.5,
 };
@@ -30,8 +33,8 @@ function pageThreshold(sensitivity) {            // page turns stay within one s
 class StripInput {
   constructor() { this.contact = 0; this.last = null; this.pressed = false; this.stale = false; this.landed = false; }
   lift(phase) { const was = this.last; this.last = null; return was ? [{ phase, contact: this.contact }] : []; }
-  beginPress() { this.pressed = true; return this.lift("cancelled"); }
-  endPress() { if (!this.pressed) return false; this.pressed = false; this.last = null; this.stale = true; return true; }
+  beginPress() { this.pressed = true; this.stale = true; return this.lift("cancelled"); }
+  endPress() { if (!this.pressed) return false; this.pressed = false; this.last = null; return true; }       // (stale: unless it was lifted during the press)
   // The description of a HID event -> [{ phase, contact, delta, fresh }]. delta: previous minus current position.
   // fresh: the finger came down for this; what is left of it after a press is no tap. landed: iOS said that a touch began.
   receive(description) {
@@ -44,7 +47,7 @@ class StripInput {
     const phase = found["Phase:"], touch = found["Touch:"], y = Number(found["NormalizedPositionY:"]);
     const time = /^\d+$/.test(found["Timestamp:"] || "") ? Number(found["Timestamp:"]) : null;
     if (time !== null && this.last && this.last.time !== null && time < this.last.time) return [];
-    if (phase === "Began") this.landed = true;
+    if (phase === "Began") { this.landed = true; this.stale = false; }
     if (phase === "Ended" || (phase === "Changed" && touch === "0")) { this.stale = false; return this.lift("ended"); }
     if ((phase !== "Began" && phase !== "Changed") || touch !== "1" || !Number.isFinite(y) || Math.abs(y) > 1) return this.lift("cancelled");
     const before = this.last, landed = this.landed;
@@ -57,6 +60,26 @@ class StripInput {
     }
     this.last = { y, time };
     return before.y === y ? [] : [{ phase: "moved", contact: this.contact, delta: before.y - y }];
+  }
+}
+// Only a swipe that is meant gets through: far enough, and in a short time. A finger that rests on the strip moves a little when
+// it presses or when the phone is carried, but slowly or not far.
+class SwipeGate {
+  constructor(zone) { this.need = zone; this.zone = zone; this.at = 0; this.path = []; this.open = false; this.anchor = null; }
+  pass(by, now) {                                // the movement -> what of it counts
+    const before = this.at, rested = this.anchor && now - this.anchor.time > CONFIG.rest;
+    this.at += by;
+    if (!this.anchor || Math.abs(this.at - this.anchor.at) >= CONFIG.still) this.anchor = { at: this.at, time: now };
+    if (this.open && rested) { this.open = false; this.need = this.zone / 2; this.path = []; }
+    if (this.open) return by;
+    if (!this.path.length) this.path.push([now, before]);
+    while (this.path.length > 1 && now - this.path[0][0] > CONFIG.swipeTime) this.path.shift();
+    if (now - this.path[0][0] > CONFIG.swipeTime) this.path[0] = [now, before];
+    const net = this.at - this.path[0][1];
+    this.path.push([now, this.at]);
+    if (Math.abs(net) < this.need) return 0;
+    this.open = true; this.anchor = { at: this.at, time: now };
+    return net - Math.sign(net) * this.need;     // it starts from where it got through, without a jump
   }
 }
 class PageTurner {                               // at most one turn for each contact
@@ -141,7 +164,7 @@ function sideScroll(engine) {
   let interaction = null;
   function pressEvent(phase) {
     if (state !== "running") return;
-    if (phase === 0) { input.beginPress(); breakOff(); lastTap = 0; if (!strip) log("press, but nothing from the strip yet; HID events: " + seen); press("began"); }
+    if (phase === 0) { input.beginPress(); breakOff(true); lastTap = 0; if (!strip) log("press, but nothing from the strip yet; HID events: " + seen); press("began"); }
     else if (phase === 1) { if (input.endPress()) press("ended"); }
     else if (input.endPress()) press("cancelled");
   }
@@ -285,10 +308,12 @@ function sideScroll(engine) {
   function savedSensitivity(m) { const own = defaults.doubleForKey_(KEY + "sensitivity." + m), old = defaults.doubleForKey_(KEY + "sensitivity"); return inRange(own) ? own : inRange(old) ? old : 1; }
   const modeNow = () => pref("pages") ? "page" : "scroll";
   let mode = modeNow();
+  const zoneNow = () => { const v = pref("deadZone"), n = v === null || v === "" ? NaN : Number(v); return clamp(Number.isFinite(n) ? n : CONFIG.deadZone, 0, 25) / 100; };
+  let zone = zoneNow();
   let paused = false, inverted = defaults.boolForKey_(KEY + "inverted");
   const sensitivity = { scroll: savedSensitivity("scroll"), page: savedSensitivity("page") };
   const turner = new PageTurner(pageThreshold(sensitivity.page)), clicks = new ClickSequence();
-  let clickTurn = 0, lastTap = 0, drag = null;   // drag: the finger that is on the strip
+  let clickTurn = 0, lastTap = 0, pressedAt = 0, drag = null;   // drag: the finger that is on the strip
 
   function finger(e) {
     const d = drag;
@@ -298,7 +323,7 @@ function sideScroll(engine) {
         finish(d);
       }
       const caught = stopGlide();
-      drag = { id: e.contact, contact: e.contact, since: seconds(), tap: e.fresh && !caught, way: 0, gaps: 0, target: undefined, held: null, lifted: null };
+      drag = { id: e.contact, contact: e.contact, since: seconds(), tap: e.fresh && !caught, dead: !e.fresh && seconds() - pressedAt < 1, gate: new SwipeGate(zone), way: 0, gaps: 0, target: undefined, held: null, lifted: null };
       return;
     }
     if (!d || d.contact !== e.contact) return;
@@ -312,16 +337,20 @@ function sideScroll(engine) {
     if (d.held) release(d.held, speed, at, d.gaps);
     else if (d.tap && d.way <= CONFIG.tapTravel && at - d.since <= CONFIG.tapTime) tapped(d.since);
   }
-  function breakOff() { const d = drag; drag = null; if (d && d.held) release(d.held, 0, seconds(), d.gaps); }       // a press, or the end of listening
+  function breakOff(pressed) {                   // a press, or the end of listening
+    const d = drag; drag = null;
+    if (d && d.held) release(d.held, 0, seconds(), d.gaps, pressed && seconds() - d.held.track[0][0] <= CONFIG.undo);
+  }
   function tapped(at) {                          // at: when it came down
     const second = at - lastTap <= CONFIG.tapGap;
     lastTap = second ? 0 : at;
     if (second && !paused) perform(CONFIG.doubleTap);
   }
   function swipe(d, by) {
+    if (d.dead) return;                          // what is left of a press: the finger has to be lifted first
+    by = d.gate.pass(by, seconds());
+    if (!by) return;
     if (mode === "page") { const turn = turner.consume(d.id, by); if (turn) turnPage(turn, findTarget(window)); return; }
-    if (d.way <= CONFIG.tapTravel && !d.held) { d.late = (d.late || 0) + by; return; }       // may still be a tap
-    if (d.late) { by += d.late; d.late = 0; }
     if (d.target === undefined || (d.target && !d.target.view.window())) { d.target = findTarget(window) || lately(); d.held = d.target ? grab(d.target) : null; if (!d.target) log("nothing to scroll: " + underMiddle().slice(0, 12).map(nameOf).join(" < ")); }
     if (d.held) follow(d.held, by * SPEED * sensitivity.scroll);
     else { const turn = turner.consume(d.id, by); if (turn) turnPage(turn, null); }        // page-curl readers have no scroll view
@@ -336,7 +365,7 @@ function sideScroll(engine) {
     if (pages) turnPages(pages, direction);
   }
   function press(what) {
-    clickTurn++;
+    clickTurn++; pressedAt = seconds();
     if (what === "cancelled") return clicks.reset();
     const action = what === "began" ? clicks.begin(seconds()) : clicks.end(seconds());
     if (action) return perform(action);
@@ -438,7 +467,7 @@ function sideScroll(engine) {
     return clamp((last[1] - first[1]) / Math.max(8, (last[0] - first[0]) * 1000), -5, 5);
   }
   let told = 0;
-  function release(held, speed, since, gaps) {
+  function release(held, speed, since, gaps, undo) {
     const { view, vertical, page, from, track } = held;
     latest = { target: { view, vertical }, at: seconds() };
     if (!view.window()) return;
@@ -446,7 +475,8 @@ function sideScroll(engine) {
     const moved = at - from, way = Math.abs(speed) > 0.15 ? Math.sign(speed) : Math.abs(moved) > page * 0.3 ? Math.sign(moved) : 0;
     const to = page ? from + way * page : at + speed * rate / (1 - rate), wish = clamped(m, vertical, [m.x, m.y], to - at);
     let offset = wish, snaps = page > 0;
-    safely("delegate", () => {
+    if (undo) { offset = clamped(m, vertical, [m.x, m.y], (page ? from : track[0][1]) - at); snaps = true; }
+    else safely("delegate", () => {
       if (!responds(delegate, ENDING)) return;
       const target = pointInMemory(wish);
       delegate.call(ENDING, view, vertical ? [0, speed] : [speed, 0], target.at);
@@ -454,7 +484,7 @@ function sideScroll(engine) {
       if (chosen.every(Number.isFinite) && Math.abs(chosen[0] - wish[0]) + Math.abs(chosen[1] - wish[1]) > 1) { offset = clamped(measure(view), vertical, chosen, 0); snaps = true; }
     });
     const left = offset[vertical ? 1 : 0] - at, goes = snaps || Math.abs(left) > 0.5;       // (a video that is there already is told, too: that starts it)
-    if (told++ < 30) log("swipe: " + nameOf(view) + (page ? " page " + Math.round(page) : "") + ", " + Math.round(track[0][1]) + " -> " + Math.round(at) + " -> " + Math.round(offset[vertical ? 1 : 0]) + ", speed " + speed.toFixed(2) + ", gaps " + gaps);
+    if (told++ < 30) log("swipe: " + nameOf(view) + (page ? " page " + Math.round(page) : "") + ", " + Math.round(track[0][1]) + " -> " + Math.round(at) + " -> " + Math.round(offset[vertical ? 1 : 0]) + ", speed " + speed.toFixed(2) + ", gaps " + gaps + (undo ? ", taken back by a press" : ""));
     tell(delegate, "scrollViewDidEndDragging:willDecelerate:", view, goes);
     if (!goes) return;
     tell(delegate, "scrollViewWillBeginDecelerating:", view);
@@ -659,7 +689,7 @@ function sideScroll(engine) {
     halt("stopped"); dropToast();
     if (anchor) safely("anchor", () => anchor.removeFromSuperview());
   });
-  onPrefs(() => { mode = modeNow(); });
+  onPrefs(() => { mode = modeNow(); zone = zoneNow(); });
   listen(true);
   every(0.5, watch);
   after(0, () => activate());                    // jinsb comes in when the app is active already

@@ -6,13 +6,14 @@ jinsb ties an app tweak to one bundle identifier, so every app needs a package o
 import json
 from pathlib import Path
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 HERE = Path(__file__).resolve().parent
 NOTES = [
     "Swipe: scroll, like a finger on the screen. Press: pause. Double tap or double press: like. Triple press: off and on. Press and hold 0.6 s: reverse the direction.",
     "Press, then hold the second press and drag: sensitivity.",
     'Needs Camera Control, jinsb 2.4.0 or later with "Stay without jinsb" on, and camera access for the app. Inject again after the app was closed.',
 ]
+DEAD_ZONE = {"key": "deadZone", "title": "Dead zone: higher needs a longer swipe", "kind": "slider", "default": 8, "min": 0, "max": 25, "step": 1}
 PAGES = {"key": "pages", "title": "Turn whole pages instead of scrolling", "kind": "switch", "default": False}
 
 
@@ -31,7 +32,7 @@ def build() -> dict:
                 "section": "Apps",
                 "app": bundle,
                 "description": f"Scroll and turn pages in {name} with Camera Control.",
-                "prefs": [PAGES] + [{"kind": "note", "title": text} for text in NOTES],
+                "prefs": [DEAD_ZONE, PAGES] + [{"kind": "note", "title": text} for text in NOTES],
                 "script": script,
             }
             for key, (name, bundle) in apps.items()

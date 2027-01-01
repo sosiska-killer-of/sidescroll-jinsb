@@ -69,6 +69,7 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
   w.memory = memory;
 
   // jinsb
+  prefs = { deadZone: 0, ...prefs };          // (most tests are about what comes after the dead zone)
   const made = {}, known = new Map(), raw = o => o.p_;
   const C = (name, ...args) => {
     for (const a of args) if (typeof a !== "bigint") throw new Error(name + ": not a BigInt");
@@ -180,6 +181,32 @@ test("the strip loses the finger now and then: the swipe goes on", () => {
     w.hid("nan", "Changed", 0); w.pass(3); if (paging) assert.equal(w.S.offset[1], 1600); else assert.ok(w.S.offset[1] > 1600); assert.ok(w.logs.some(l => /gaps 6/.test(l)), w.logs.join("\n"));
   }
 });
+const still = w => assert.deepEqual(w.offsets, []), real = o => ready({ scroll: { offset: [0, 1000] }, ...o, prefs: { deadZone: null, ...(o && o.prefs) } });
+test("small and slow movements of a resting finger do nothing", () => {
+  let w = real(); w.hid(0.1, "Began"); for (let i = 0; i < 200; i++) { w.pass(0.02); w.hid(0.1 + 0.035 * Math.sin(i / 3)); } still(w);          // the phone is carried
+  w = real(); w.hid(0.4, "Began"); for (let i = 1; i <= 100; i++) { w.pass(0.05); w.hid(0.4 - 0.008 * i); } still(w);                           // the finger slides slowly
+  w.hid("nan", "Changed", 0); w.pass(1); still(w);
+});
+test("a swipe gets through and starts without a jump", () => {
+  const w = real(); w.hid(0.3, "Began"); for (let i = 1; i <= 10; i++) { w.pass(0.016); w.hid(0.3 - 0.03 * i); }
+  near(w.S.offset[1], 1000 + 0.22 * 1.6 * 800); near(w.offsets[0][1], 1000 + 0.01 * 1.6 * 800);
+});
+test("a finger that rests in the middle of a swipe does not wobble, and goes on with a shorter one", () => {
+  const w = real(); w.hid(0.4, "Began"); for (let i = 1; i <= 6; i++) { w.pass(0.016); w.hid(0.4 - 0.03 * i); }
+  w.pass(0.4); const n = w.offsets.length; for (let i = 0; i < 50; i++) { w.pass(0.02); w.hid(0.22 + 0.01 * Math.sin(i / 2)); } assert.equal(w.offsets.length, n);
+  for (let i = 1; i <= 4; i++) { w.pass(0.016); w.hid(0.22 - 0.03 * i); } assert.ok(w.offsets.length > n);
+});
+test("pressing does not scroll: not before, not while, not after", () => {
+  let w = real(); w.hid(0.1, "Began"); w.pass(0.02); w.hid(0.05); w.click(0.05); w.hid(0.05); for (let i = 1; i <= 8; i++) { w.pass(0.016); w.hid(0.05 - 0.04 * i); } w.hid("nan", "Changed", 0); w.pass(1); still(w);
+  w.hid(0.3, "Began"); for (let i = 1; i <= 8; i++) { w.pass(0.016); w.hid(0.3 - 0.03 * i); } assert.ok(w.offsets.length > 0);                    // lifted, it scrolls again
+  for (const paging of [false, true]) { w = real({ scroll: { offset: [0, 800], paging } }); w.hid(0.3, "Began"); for (let i = 1; i <= 12; i++) { w.pass(0.016); w.hid(0.3 - 0.04 * i); } assert.ok(w.S.offset[1] > 1100); w.click(); w.pass(1); assert.equal(w.S.offset[1], 800); }      // the finger rolled: taken back
+});
+test("the swipe after a press counts, however the finger was lifted", () => {
+  const swipe = w => { for (let i = 0; i <= 8; i++) { w.hid(0.3 - 0.03 * i); w.pass(0.016); } return w.offsets.length; };
+  let w = real(); w.hid(0.1, "Began"); w.down(); w.pass(0.05); w.hid("nan", "Changed", 0); w.up(); w.pass(0.1); assert.ok(swipe(w) > 0);      // during the press
+  w = real(); w.hid(0.1, "Began"); w.click(); w.pass(1.1); assert.ok(swipe(w) > 0);                                                         // without a word
+});
+test("the dead zone is a setting", () => { const far = n => { const w = real({ prefs: { deadZone: n } }); w.hid(0.2, "Began"); w.pass(0.016); w.hid(0.05); return w.offsets.length; }; assert.equal(far(20), 0); assert.equal(far(10), 1); });
 test("a tap with a gap is one tap", () => { const w = ready({ cell: 800, gestures: [{ taps: 2 }] }); w.hid(0.1, "Began"); w.pass(0.03); w.hid("nan"); w.pass(0.016); w.hid(0.1); w.pass(0.03); w.hid("nan", "Changed", 0); w.pass(1); assert.ok(!w.calls.some(c => /^tap/.test(c))); });
 test("an app that fails in its delegate does not stop the page", () => {
   const bad = () => { throw new Error("no"); }, w = ready({ delegate: () => ({ scrollViewWillBeginDragging_: bad, scrollViewDidEndDragging_willDecelerate_: bad, scrollViewWillEndDragging_withVelocity_targetContentOffset_: bad }) });
