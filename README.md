@@ -27,6 +27,17 @@ the effect. Triggers and physics are in the tweak's settings in jinsb.
 `gravity.js` is **GPL-3.0**, derived from Jamie's [Gravity tweak](https://github.com/jamie950315/jinsb-tweaks);
 see `LICENSE-GPL-3.0.txt`. The rest of this repository stays MIT.
 
+## AniClock
+
+An animated **Lock Screen** clock (section "Lock Screen"). It hooks `SBFLockScreenDateView`, hides the
+stock time, and draws each digit as an animated glyph — rainbow, bounce or pulse — with size, vertical
+offset and 12/24-hour settings. The switch restores the stock clock.
+
+`aniclock.js` is MIT and ships **no character art**: the digits are drawn, not images. For an
+AniTime-style character look, supply your own licensed frame images and wire them into `renderGlyph`
+in `aniclock.js`. This tweak hooks the Lock Screen, so a bad hook can restart SpringBoard — if the
+clock breaks, toggle the tweak off or respring.
+
 ## Controls
 
 | Gesture | Action |
