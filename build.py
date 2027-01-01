@@ -19,13 +19,64 @@ SPEED = {"key": "speed", "title": "Speed, in percent", "kind": "slider", "defaul
 GLIDE = {"key": "glide", "title": "Glide after a flick, in percent", "kind": "slider", "default": 100, "min": 0, "max": 250, "step": 5}
 PAGES = {"key": "pages", "title": "Turn whole pages instead of scrolling", "kind": "switch", "default": False}
 
+# Gravity is a SpringBoard tweak (no app bundle), unlike the SideScroll app tweaks above.
+# Its script (gravity.js) is GPL-3.0, derived from Jamie's Gravity tweak; see LICENSE-GPL-3.0.txt.
+GRAVITY_VERSION = "0.3.0"
+GRAVITY_PREFS = [
+    {"key": "shakeTrigger", "title": "Activate by shaking", "kind": "switch", "default": True},
+    {"key": "shakeSens", "title": "Shake sensitivity", "kind": "slider", "default": 6, "min": 1, "max": 10, "step": 1},
+    {"key": "tapTrigger", "title": "Also activate by two-finger double-tap", "kind": "switch", "default": False},
+    {"key": "tilt", "title": "Follow device tilt", "kind": "switch", "default": True},
+    {"key": "widgets", "title": "Include widgets in the fall", "kind": "switch", "default": True},
+    {"key": "bounce", "title": "Bounciness (%)", "kind": "slider", "default": 45, "min": 0, "max": 80, "step": 5},
+    {"key": "strength", "title": "Gravity strength (%)", "kind": "slider", "default": 100, "min": 30, "max": 200, "step": 10},
+    {"key": "limit", "title": "Time limit (seconds)", "kind": "slider", "default": 20, "min": 5, "max": 60, "step": 5},
+    {"kind": "note", "title": "Shake the phone on the Home Screen to start. Shake again (or wait for the time limit) to send everything back. Turn off \"Include widgets\" to leave widgets in place. A respring ends the effect."},
+]
+
+
+ANICLOCK_VERSION = "0.1.0"
+ANICLOCK_PREFS = [
+    {"key": "style", "title": "Animation: rainbow, bounce or pulse", "kind": "slider", "default": 0, "min": 0, "max": 2, "step": 1},
+    {"key": "scale", "title": "Size (%)", "kind": "slider", "default": 100, "min": 50, "max": 200, "step": 5},
+    {"key": "yOffset", "title": "Vertical offset", "kind": "slider", "default": 0, "min": -120, "max": 120, "step": 5},
+    {"key": "h24", "title": "24-hour time", "kind": "switch", "default": False},
+    {"kind": "note", "title": "Replaces the Lock Screen clock with animated digits. No character art is bundled; supply your own licensed frames to change the look. The switch restores the stock clock. Hooks the Lock Screen — a bad hook can restart SpringBoard; if the clock breaks, toggle it off or respring."},
+]
+
+
+def aniclock_package() -> dict:
+    return {
+        "id": "com.sidescroll.aniclock",
+        "name": "AniClock",
+        "version": ANICLOCK_VERSION,
+        "author": "original (MIT)",
+        "section": "Lock Screen",
+        "description": "An animated Lock Screen clock: the stock time becomes per-digit animated glyphs (rainbow, bounce or pulse). Asset-free; drop in your own frames for a character look.",
+        "prefs": ANICLOCK_PREFS,
+        "script": (HERE / "aniclock.js").read_text(encoding="utf-8"),
+    }
+
+
+def gravity_package() -> dict:
+    return {
+        "id": "com.sidescroll.gravity",
+        "name": "Gravity",
+        "version": GRAVITY_VERSION,
+        "author": "Jamie (GPL-3.0), shake trigger added",
+        "section": "Fun",
+        "description": "Gravitation-style falling Home Screen icons: shake the phone (or two-finger double-tap) to drop, collide and roll them with your tilt.",
+        "prefs": GRAVITY_PREFS,
+        "script": (HERE / "gravity.js").read_text(encoding="utf-8"),
+    }
+
 
 def build() -> dict:
     script = (HERE / "tweak.js").read_text(encoding="utf-8")
     apps = json.loads((HERE / "apps.json").read_text(encoding="utf-8"))
     return {
         "name": "SideScroll",
-        "description": "Scroll and turn pages in apps with Camera Control.",
+        "description": "Scroll and turn pages in apps with Camera Control, plus a Gravity tweak.",
         "packages": [
             {
                 "id": f"com.sidescroll.{key}",
@@ -39,7 +90,7 @@ def build() -> dict:
                 "script": script,
             }
             for key, (name, bundle) in apps.items()
-        ],
+        ] + [gravity_package(), aniclock_package()],
     }
 
 
