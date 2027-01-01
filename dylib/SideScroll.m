@@ -63,6 +63,33 @@ static CGPoint place(UIScrollView *v, BOOL vertical, double at) { CGPoint p = v.
 typedef struct { double exact, seen; } spot;
 static double moveBy(UIScrollView *v, BOOL vertical, double by, spot *s) { double at = along(v, vertical), from = fabs(at - s->seen) > 1 ? s->exact + at - s->seen : s->exact, to = limit(v, vertical, from + by); [v setContentOffset:place(v, vertical, to) animated:NO]; s->exact = to; s->seen = along(v, vertical); return to - from; }       // -> what was possible
 
+// What the bars leave free of it, from contentOffset: they come and go, and insets do not tell.
+static void freePart(UIScrollView *v, UIWindow *w, double *top, double *bottom) {
+    CGRect f = CGRectIntersection([v convertRect:v.bounds toView:w], w.bounds); double H = w.bounds.size.height, low = fmax(CGRectGetMinY(f), w.safeAreaInsets.top), high = fmin(CGRectGetMaxY(f), H - w.safeAreaInsets.bottom), a = low, b = high;
+    BOOL (^covered)(double, double) = ^BOOL(double x, double y) { UIView *hit = [w hitTest:CGPointMake(CGRectGetMinX(f) + f.size.width * x, y) withEvent:nil]; return hit && ![hit isDescendantOfView:v] && ![v isDescendantOfView:hit]; };
+    for (int i = 0; i < 2; i++) {
+        double x = i ? 0.15 : 0.5;
+        for (double y = low + H * 0.2; y > a; y -= 8) if (covered(x, y)) { while (covered(x, y + 1)) y++; a = y + 1; break; }
+        for (double y = high - H * 0.2; y < b; y += 8) if (covered(x, y)) { while (covered(x, y - 1)) y--; b = y; break; }
+    }
+    if (b - a < H * 0.4) { a = low; b = high; } double zero = [v convertPoint:CGPointZero toView:w].y + v.contentOffset.y; *top = a - zero; *bottom = b - zero;
+}
+// The cells from low to high. In most feeds a post is a section with a cell for each of its parts, in others it is one cell.
+static int partsOf(UIScrollView *v, double low, double high, double all, ss_part *out) {
+    UICollectionView *c = [v isKindOfClass:UICollectionView.class] ? (id)v : nil; UITableView *t = [v isKindOfClass:UITableView.class] ? (id)v : nil; if (!c && !t) return 0;
+    CGRect area = CGRectMake(0, low, v.bounds.size.width, high - low); NSMutableArray<NSIndexPath *> *paths = [NSMutableArray array]; NSMutableIndexSet *sections = [NSMutableIndexSet indexSet]; __block int n = 0;
+    if (t) [paths addObjectsFromArray:[t indexPathsForRowsInRect:area] ?: @[]]; else for (UICollectionViewLayoutAttributes *a in [c.collectionViewLayout layoutAttributesForElementsInRect:area]) if (a.representedElementCategory == UICollectionElementCategoryCell) [paths addObject:a.indexPath];
+    CGRect (^frame)(NSIndexPath *) = ^CGRect(NSIndexPath *p) { return t ? [t rectForRowAtIndexPath:p] : [c.collectionViewLayout layoutAttributesForItemAtIndexPath:p].frame; };
+    [paths sortUsingSelector:@selector(compare:)]; for (NSIndexPath *p in paths) [sections addIndex:(NSUInteger)p.section]; BOOL many = (t ? t.numberOfSections : c.numberOfSections) > 1; __block long block = 0;
+    [sections enumerateIndexesUsingBlock:^(NSUInteger s, BOOL *stop) {
+        NSInteger count = t ? [t numberOfRowsInSection:(NSInteger)s] : [c numberOfItemsInSection:(NSInteger)s]; BOOL whole = many && count <= 40; int first = n; CGRect sum = CGRectNull; block++;
+        if (whole) for (NSInteger i = 0; i < count && n < SS_PARTS; i++) { CGRect r = frame([NSIndexPath indexPathForItem:i inSection:(NSInteger)s]); if (r.size.height < 1) continue; sum = CGRectUnion(sum, r); out[n++] = (ss_part){ CGRectGetMinY(r), CGRectGetMaxY(r), block }; }
+        if (whole && sum.size.height <= all * 4 && sum.size.width >= area.size.width * 0.6) return;
+        n = first; for (NSIndexPath *p in paths) if (p.section == (NSInteger)s && n < SS_PARTS) { CGRect r = frame(p); if (r.size.height >= 1 && r.size.width >= area.size.width * 0.6) out[n++] = (ss_part){ CGRectGetMinY(r), CGRectGetMaxY(r), ++block }; }       // a list, or a grid, which has no posts
+    }];
+    return n;
+}
+
 @interface SSHeld : NSObject { @public __weak UIScrollView *view; BOOL vertical, plain; double page, from, start, since, pull, commit, finger, pending, drawn, coast; spot spot_; ss_track track; }       // the page under the finger. plain: an ordinary page that is turned by screens
 @end
 @implementation SSHeld
@@ -91,7 +118,7 @@ static SideScroll *gSelf;
     // the finger
     ss_strip _strip; ss_clicks _clicks; SSDrag *_drag; double _lastTap, _pressedAt, _sensitivity; NSUInteger _clickTurn; BOOL _pressIgnored, _panelShown; long _seen, _reports;
     // the page
-    CADisplayLink *_link; SSHeld *_dragging; __weak UIScrollView *_glider; BOOL _gliding, _glideVertical; double _glideTo, _glideSince; spot _glideSpot; ss_motion _motion;
+    CADisplayLink *_link; SSHeld *_dragging; __weak UIScrollView *_glider; BOOL _gliding, _glideVertical; double _glideTo, _glideSince, _postFrom, _postWay; spot _glideSpot; ss_motion _motion;
     // the rest
     __weak UIGestureRecognizer *_pausedBy; NSUInteger _reelTurn, _toastTurn; UILabel *_toast; double _moreAt, _moreSize;
 }
@@ -296,11 +323,17 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
 - (SSHeld *)grab:(UIScrollView *)v vertical:(BOOL)vertical {
     SSHeld *h = [SSHeld new]; h->view = v; h->vertical = vertical; _pausedBy = nil; double all = visibleLength(v, vertical), full = vertical ? v.bounds.size.height : v.bounds.size.width, at = along(v, vertical), edge = vertical ? -insets(v).top : -insets(v).left;
     __block double page = v.pagingEnabled ? full : 0;
-    if (!page) try_(@"cells", ^{ if (![v respondsToSelector:@selector(visibleCells)]) return; UIView *cell = ((UITableView *)v).visibleCells.firstObject; double size = vertical ? cell.bounds.size.height : cell.bounds.size.width; if (size >= all * 0.9 && size <= full * 1.05) page = size; });       // a feed with one video for each screen snaps, too
+    if (!page) try_(@"cells", ^{ if (![v respondsToSelector:@selector(visibleCells)]) return; UIView *cell = ((UITableView *)v).visibleCells.firstObject; double size = vertical ? cell.bounds.size.height : cell.bounds.size.width, nth = (vertical ? cell.frame.origin.y : cell.frame.origin.x) / size; if (!(size >= all * 0.9 && size <= full * 1.05)) return;
+        BOOL same = YES; for (UIView *other in ((UITableView *)v).visibleCells) if (fabs((vertical ? other.bounds.size.height : other.bounds.size.width) - size) > 2) same = NO; if (same || fabs(nth - round(nth)) * size < 2) page = size; });       // a feed with one video for each screen snaps, too
     h->plain = _set.pages && !page; if (h->plain) page = all * 0.9;       // (a little overlap, to keep one's place)
     BOOL going = _gliding && _motion.spring && _glider == v; h->page = page; h->from = page && going ? _glideTo : !page || h->plain ? at : round((at - edge) / page) * page + edge;       // a second swipe counts from where the first one goes
     h->commit = SS_COMMIT; h->since = h->drawn = now(); h->start = h->finger = at; h->spot_ = (spot){ at, at }; ss_track_add(&h->track, h->since, at);
     if (_gliding) [self stopGlide:YES]; [self tell:v.delegate with:@selector(scrollViewWillBeginDragging:) view:v]; [self tick:YES]; return h;
+}
+- (BOOL)post:(UIScrollView *)v from:(double)from way:(double)way to:(double *)to {       // the next post in the middle
+    __block BOOL found = NO; try_(@"posts", ^{
+        ss_part parts[SS_PARTS]; double top = 0, bottom = 0; freePart(v, self->_window, &top, &bottom); double all = bottom - top; int n = partsOf(v, from + top - all * 2, from + top + all * 3, all, parts);
+        found = ss_post(parts, n, from, top, all, way, to); SSLog(@"post: %@, free %.0f to %.0f, %d parts", found ? [NSString stringWithFormat:@"at %.0f", *to] : @"none", top, bottom, n); }); return found;
 }
 - (void)tell:(id)delegate with:(SEL)sel view:(UIScrollView *)v { if ([delegate respondsToSelector:sel]) try_(NSStringFromSelector(sel), ^{ ((void (*)(id, SEL, id))objc_msgSend)(delegate, sel, v); }); }
 - (BOOL)follow:(SSHeld *)h strip:(double)strip fraction:(double)fraction {       // YES: a video feed is on its way, the finger has done its part
@@ -312,7 +345,8 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
 - (void)release:(SSHeld *)h speed:(double)speed gaps:(int)gaps undo:(BOOL)undo {
     _dragging = nil; double pending = h->pending; h->pending = 0; UIScrollView *v = h->view; if (!v.window) { [self tick:NO]; return; }
     BOOL vertical = h->vertical; id<UIScrollViewDelegate> delegate = v.delegate; double at = along(v, vertical), rate = ss_clamp(v.decelerationRate, 0.9, 0.9995), moved = at + pending - h->from, way = fabs(speed) > 0.15 ? ss_sign(speed) : fabs(moved) > h->page * 0.3 ? ss_sign(moved) : 0;
-    double wish = limit(v, vertical, h->page ? h->from + way * h->page : at + pending + speed * rate / (1 - rate)); __block double end = wish; __block BOOL snaps = h->page > 0;
+    double post = 0; BOOL toPost = h->plain && vertical && way && !undo && [self post:v from:h->from way:way to:&post];
+    double wish = limit(v, vertical, toPost ? post : h->page ? h->from + way * h->page : at + pending + speed * rate / (1 - rate)); __block double end = wish; __block BOOL snaps = h->page > 0;
     if (undo) { end = limit(v, vertical, h->page ? h->from : h->start); snaps = YES; }
     else if ([delegate respondsToSelector:@selector(scrollViewWillEndDragging:withVelocity:targetContentOffset:)]) try_(@"delegate", ^{
         CGPoint target = place(v, vertical, wish); [delegate scrollViewWillEndDragging:v withVelocity:vertical ? CGPointMake(0, speed) : CGPointMake(speed, 0) targetContentOffset:&target];
@@ -321,10 +355,10 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
     BOOL goes = snaps || fabs(end - at) > 0.5; SSLog(@"swipe: %@%@, %.0f -> %.0f -> %.0f, speed %.2f, gaps %d%@", nameOf(v), h->page ? [NSString stringWithFormat:@" page %.0f", h->page] : @"", h->start, at, end, speed, gaps, undo ? @", taken back" : @"");
     if ([delegate respondsToSelector:@selector(scrollViewDidEndDragging:willDecelerate:)]) try_(@"delegate", ^{ [delegate scrollViewDidEndDragging:v willDecelerate:goes]; });
     if (!goes) { [self tick:NO]; return; } [self tell:delegate with:@selector(scrollViewWillBeginDecelerating:) view:v];
-    if (snaps) [self spring:v vertical:vertical to:end speed:speed]; else [self glide:v vertical:vertical to:end motion:ss_decay(end - at, rate)];
+    if (snaps) { [self spring:v vertical:vertical to:end speed:speed]; if (toPost) { _postFrom = h->from; _postWay = way; } } else [self glide:v vertical:vertical to:end motion:ss_decay(end - at, rate)];
 }
 - (void)spring:(UIScrollView *)v vertical:(BOOL)vertical to:(double)to speed:(double)speed { [self glide:v vertical:vertical to:to motion:ss_spring(along(v, vertical), to, speed)]; }
-- (void)glide:(UIScrollView *)v vertical:(BOOL)vertical to:(double)to motion:(ss_motion)m { _glider = v; _glideVertical = vertical; _glideTo = to; _glideSpot = (spot){ along(v, vertical), along(v, vertical) }; _motion = m; _glideSince = now(); _gliding = YES; [self tick:YES]; }
+- (void)glide:(UIScrollView *)v vertical:(BOOL)vertical to:(double)to motion:(ss_motion)m { _postWay = 0; _glider = v; _glideVertical = vertical; _glideTo = to; _glideSpot = (spot){ along(v, vertical), along(v, vertical) }; _motion = m; _glideSince = now(); _gliding = YES; [self tick:YES]; }
 - (void)stopGlide:(BOOL)goesOn {                  // on the way to a video it is put there, if no swipe follows at once
     if (!_gliding) return; _gliding = NO; UIScrollView *v = _glider; if (!goesOn) [self tick:NO]; if (!v.window) return;
     if (_motion.spring && !goesOn && _motion.done != _motion.total) moveBy(v, _glideVertical, _motion.total - _motion.done, &_glideSpot); [self settled:v];
@@ -343,6 +377,9 @@ static BOOL scrolls(UIScrollView *v, BOOL *vertical) {
     }
     if (!_gliding) { if (!_drag || !_drag->held) [self tick:NO]; return; }
     UIScrollView *v = _glider; if (!v.window || v.tracking) { _gliding = NO; [self tick:NO]; if (v) [self settled:v]; return; }       // (a finger on the screen takes over)
+    if (_postWay && fabs(_motion.done) > fabs(_motion.total) * 0.7) {      // by now the bars have gone, or come back: the middle is somewhere else
+        double way = _postWay, to = 0; _postWay = 0; if ([self post:v from:_postFrom way:way to:&to] && fabs((to = limit(v, YES, to)) - _glideTo) > 1 && fabs(to - _glideTo) < visibleLength(v, YES) * 0.3) { [self spring:v vertical:YES to:to speed:ss_speed(&_motion, (t - _glideSince) * 1000)]; return; }
+    }
     bool over = false; double by = ss_step(&_motion, (t - _glideSince) * 1000, &over); if (fabs(moveBy(v, _glideVertical, by, &_glideSpot) - by) > 0.5 || over) [self stopGlide:NO];
 }
 

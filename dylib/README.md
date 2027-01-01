@@ -25,6 +25,9 @@ Instagram, TikTok, YouTube, X, Reddit and Facebook do. Do not inject the jinsb v
 | Hold 0.6 seconds | Reverse the direction |
 | Hold 1.5 seconds | Settings and the log |
 
+With "Turn whole pages" on, a swipe in a feed goes to the next post and puts it in the middle. One that is higher than the screen
+goes there without its comments and text, or in steps. Lists without posts turn by almost a screen.
+
 ## Build and test
 
 `dylib/build.sh` on a Mac with Xcode. `dylib/test.sh` runs the logic tests (`Core.h`), then a test app on a simulator with the

@@ -71,6 +71,29 @@ __attribute__((objc_runtime_name("_TtC23IGSundialPlaybackToggle27IGSundialPlayba
 }
 @end
 
+// Home again, as Instagram builds it: a post is a section with a header, a photo, buttons and text. The bar at the top leaves when one goes down.
+@interface Feed : UICollectionViewController <UICollectionViewDelegateFlowLayout>
+@property UIView *bar, *tabs; @property double last, hidden;
+@end
+@implementation Feed
+static NSArray<NSNumber *> *heights(NSInteger s) { if (!s) return @[@110]; if (s == 4) return @[@70]; if (s == 6) return @[@56, @420, @44, @500]; if (s == 8) return @[@1300]; return @[@56, @[@393, @260, @480][s % 3], @44, @0, @(30 + s % 2 * 20)]; }
+- (void)viewDidLoad {
+    [super viewDidLoad]; [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"c"]; UICollectionViewFlowLayout *l = (id)self.collectionViewLayout; l.minimumLineSpacing = 0;
+    double W = self.view.bounds.size.width, H = self.view.bounds.size.height; self.bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, 106)]; self.tabs = [[UIView alloc] initWithFrame:CGRectMake(0, H - 83, W, 83)]; for (UIView *v in @[self.bar, self.tabs]) v.backgroundColor = UIColor.redColor;
+    self.collectionView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever; self.collectionView.contentInset = UIEdgeInsetsMake(106, 0, 83, 0); self.last = -106;
+}
+- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)c { return 30; }
+- (NSInteger)collectionView:(UICollectionView *)c numberOfItemsInSection:(NSInteger)s { return (NSInteger)heights(s).count; }
+- (CGSize)collectionView:(UICollectionView *)c layout:(UICollectionViewLayout *)l sizeForItemAtIndexPath:(NSIndexPath *)p { return CGSizeMake(c.bounds.size.width, heights(p.section)[(NSUInteger)p.item].doubleValue); }
+- (UICollectionViewCell *)collectionView:(UICollectionView *)c cellForItemAtIndexPath:(NSIndexPath *)p { UICollectionViewCell *x = [c dequeueReusableCellWithReuseIdentifier:@"c" forIndexPath:p]; x.backgroundColor = UIColor.grayColor; return x; }
+- (void)scrollViewDidScroll:(UIScrollView *)v { double y = v.contentOffset.y; self.hidden = y <= -106 ? 0 : fmin(106, fmax(0, self.hidden + y - self.last)); self.last = y; self.bar.transform = CGAffineTransformMakeTranslation(0, -self.hidden); }
+- (NSString *)off:(NSInteger)s from:(NSInteger)a to:(NSInteger)b {      // nil: these parts of the post are in the middle of what is free, and all of them can be seen
+    CGRect r = CGRectNull; for (NSInteger i = a; i <= b; i++) r = CGRectUnion(r, [self.collectionView layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:i inSection:s]].frame);
+    r = [self.collectionView convertRect:r toView:nil]; double top = fmax(self.view.window.safeAreaInsets.top, CGRectGetMaxY(self.bar.frame)), bottom = CGRectGetMinY(self.tabs.frame);
+    return fabs(CGRectGetMidY(r) - (top + bottom) / 2) <= 3 && CGRectGetMinY(r) >= top - 3 && CGRectGetMaxY(r) <= bottom + 3 ? nil : [NSString stringWithFormat:@"%.0f to %.0f in %.0f to %.0f", CGRectGetMinY(r), CGRectGetMaxY(r), top, bottom];
+}
+@end
+
 @interface App : UIResponder <UIApplicationDelegate>
 @property (nonatomic) UIWindow *window; @property Root *root;
 @end
@@ -116,6 +139,12 @@ __attribute__((objc_runtime_name("_TtC23IGSundialPlaybackToggle27IGSundialPlayba
     CHECK(([NSString stringWithFormat:@"Home: it sits in the feed, not in the Stories or the page beside it: %@", nameOfClass(place())]), place() == home.view && running());
     for (int i = 1; i <= 6; i++) { y = home.tableView.contentOffset.y; swipe(0.3, -0.45); lift(); pass(1.6); CHECK(([NSString stringWithFormat:@"Home: swipe %d scrolls the feed (%.0f -> %.0f)", i, y, home.tableView.contentOffset.y]), home.tableView.contentOffset.y > y + 200 && running() && place().window); }
     fail(); CHECK(@"a start that failed", !running()); pass(3.2); y = home.tableView.contentOffset.y; swipe(0.3, -0.45); lift(); pass(1); CHECK(@"... is tried again by itself", running() && home.tableView.contentOffset.y > y + 200);
+    Feed *feed = [[Feed alloc] initWithCollectionViewLayout:[UICollectionViewFlowLayout new]]; UIViewController *shell = [UIViewController new]; self.window.rootViewController = shell; [shell addChildViewController:feed]; feed.view.frame = CGRectMake(0, 0, W, H); [shell.view addSubview:feed.view]; [feed didMoveToParentViewController:shell]; [shell.view addSubview:feed.bar]; [shell.view addSubview:feed.tabs];
+    [NSUserDefaults.standardUserDefaults setObject:@YES forKey:@"SideScrollTweak.pages"]; [NSNotificationCenter.defaultCenter postNotificationName:@"SideScrollSettingsChanged" object:nil]; pass(1.5);
+    const int posts[] = { 1, 2, 3, 5, 6, 7 }; NSString *wrong;
+    for (int i = 0; i < 6; i++) { swipe(0.3, -0.3); lift(); pass(1.2); wrong = [feed off:posts[i] from:0 to:posts[i] == 6 ? 2 : 4]; CHECK(([NSString stringWithFormat:@"post %d is in the middle%@", posts[i], wrong ? [@": " stringByAppendingString:wrong] : @""]), !wrong); }
+    for (int i = 4; i >= 0; i--) { swipe(0.3, 0.3); lift(); pass(1.2); wrong = [feed off:posts[i] from:0 to:posts[i] == 6 ? 2 : 4]; CHECK(([NSString stringWithFormat:@"... and post %d on the way back%@", posts[i], wrong ? [@": " stringByAppendingString:wrong] : @""]), !wrong); }
+    swipe(0.3, 0.3); lift(); pass(1.2); NEAR(@"... and the top", feed.collectionView.contentOffset.y, -106);
     if (gBad) fprintf(stderr, "%d of %d FAILED\n", gBad, gDone); else fprintf(stderr, "ALL GOOD: %d checks\n", gDone); exit(gBad != 0);
 }
 @end

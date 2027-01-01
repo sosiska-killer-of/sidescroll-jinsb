@@ -34,5 +34,13 @@ int main(void) {
     for (int k = 0; k < 2; k++) for (double speed = -4; speed <= 4; speed += 0.5) { double from = k ? 800 : 0, to = k ? 0 : 800, at = from, before = from; bool over = false; ss_motion m = ss_spring(from, to, speed); double ms = 0; while (!over) { ms += 8.3; at += ss_step(&m, ms, &over); assert(k ? at <= before + 1e-9 && at >= to - 1e-9 : at >= before - 1e-9 && at <= to + 1e-9); before = at; assert(ms < 2000); } assert(near(at, to)); }
     { bool over = false; double at = 0, ms = 0; ss_motion m = ss_decay(1000, 0.998); while (!over) at += ss_step(&m, ms += 16, &over); assert(near(at, 1000) && ms > 2000 && ms < 6000); }
     ss_track tr = { 0 }; for (int i = 0; i < 100; i++) ss_track_add(&tr, i * 0.01, i * 20); assert(near(ss_track_speed(&tr, 0.99, 1), 2) && near(ss_track_speed(&tr, 0.99, 0.5), 1) && ss_track_speed(&tr, 1.1, 1) == 0);
+    { double to = 0;                                                                     // posts: 600 visible points that begin 100 below the top
+      ss_part a[] = { { 0, 120, 1 }, { 120, 180, 2 }, { 180, 580, 2 }, { 580, 620, 2 }, { 620, 670, 3 }, { 670, 730, 4 }, { 730, 1030, 4 }, { 1030, 1070, 4 }, { 1070, 1130, 5 }, { 1130, 1630, 5 }, { 1630, 1680, 5 }, { 1680, 1900, 5 }, { 1900, 3100, 6 }, { 3100, 3600, 7 } }; int n = sizeof a / sizeof *a;
+      double want[] = { -30, 470, 950, 1800, 2100, 2400, 2950 }, at = -100;       // the third is 830 high: without its text, and its buttons. The fourth is one part of 1200
+      for (int i = 0; i < 7; i++) { assert(ss_post(a, n, at, 100, 600, 1, &to) && near(to, want[i])); at = to; } assert(!ss_post(a, n, at, 100, 600, 1, &to));
+      for (int i = 5; i >= 0; i--) { assert(ss_post(a, n, at, 100, 600, -1, &to) && near(to, want[i])); at = to; } assert(!ss_post(a, n, at, 100, 600, -1, &to));
+      assert(ss_post(a, n, -5, 100, 600, 1, &to) && near(to, 470) && ss_post(a, n, 400, 100, 600, 1, &to) && near(to, 470));                                            // near its place it is there; farther away it goes there first
+      ss_part rows[40]; for (int i = 0; i < 40; i++) rows[i] = (ss_part){ i * 60, i * 60 + 60, i }; assert(!ss_post(rows, 40, 0, 0, 600, 1, &to));                       // a list has no posts
+      ss_part far[] = { { 0, 500, 1 }, { 500, 620, 2 }, { 620, 740, 3 }, { 740, 860, 4 }, { 860, 1360, 5 } }; assert(!ss_post(far, 5, -50, 0, 600, 1, &to)); far[2] = (ss_part){ 620, 1120, 3 }; assert(ss_post(far, 3, -50, 0, 600, 1, &to) && near(to, 570)); }       // nothing between two posts is missed
     puts("core: all good"); return 0;
 }

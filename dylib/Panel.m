@@ -24,7 +24,7 @@ static const row kRows[] = {
     { @"speed", @"Speed", @"How far the page moves", 25, 250, 5 },
     { @"glide", @"Glide", @"How far it goes on after a flick", 0, 250, 5 },
     { @"fresh", @"Ignore a resting finger", nil, 0, 0, 0 },
-    { @"pages", @"Turn whole pages", nil, 0, 0, 0 },
+    { @"pages", @"Turn whole pages", @"In a feed, the next post goes to the middle", 0, 0, 0 },
     { @"inverted", @"Reverse direction", nil, 0, 0, 0 },
 };
 static double current(NSInteger i) { SSSettings s = SSLoad(); const double v[] = { s.deadZone, s.speed, s.glide, s.fresh, s.pages, s.inverted }; return v[i]; }
@@ -46,7 +46,7 @@ static double current(NSInteger i) { SSSettings s = SSLoad(); const double v[] =
     if (p.section) { c.textLabel.text = p.row ? @"Back to the usual settings" : @"Copy log"; c.textLabel.textColor = self.view.tintColor; c.selectionStyle = UITableViewCellSelectionStyleDefault; return c; }
     const row r = kRows[p.row]; NSString *key = r.key;
     if (!r.high) {
-        c.textLabel.text = r.title; UISwitch *w = [UISwitch new]; w.on = current(p.row) != 0; w.accessibilityLabel = r.title; c.accessoryView = w;
+        c.textLabel.text = r.title; c.detailTextLabel.text = r.detail; c.detailTextLabel.numberOfLines = 0; c.detailTextLabel.textColor = UIColor.secondaryLabelColor; UISwitch *w = [UISwitch new]; w.on = current(p.row) != 0; w.accessibilityLabel = r.title; c.accessoryView = w;
         [w addAction:[UIAction actionWithHandler:^(UIAction *a) { SSStore(key, @(((UISwitch *)a.sender).on)); }] forControlEvents:UIControlEventValueChanged]; return c;
     }
     UILabel *title = [UILabel new], *value = [UILabel new]; UISlider *slider = [UISlider new]; double step = r.step; NSString *name = r.title;

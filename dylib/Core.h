@@ -145,3 +145,34 @@ static inline double ss_step(ss_motion *m, double ms, bool *over) {       // how
     *over = fabs(m->total - done) < 0.5 || (m->spring && ms > 1500); if (*over) done = m->total;
     double by = done - m->done; m->done = done; return by;
 }
+static inline double ss_speed(const ss_motion *m, double ms) { return m->spring ? (m->c - m->w * (m->x + m->c * ms)) * exp(-m->w * ms) : 0; }
+
+// ---------------- posts ----------------
+// Whole pages in a feed: the next post goes to the middle of what the bars leave free. A post is a block of parts (its header, photo,
+// buttons, text), in order, all parts of a block together.
+#define SS_PARTS 256
+#define SS_POST 0.35            // a block of at least this many visible heights is a post, a smaller one is something between posts
+#define SS_HERE 0.08            // a post this close to its place is the one that is there now
+typedef struct { double from, to; long block; } ss_part;
+// at: where the page is. top: where its visible part begins, from there. all: how high that is. false: there is no post to go to without
+// missing something on the way, so it takes an ordinary page.
+static inline bool ss_post(const ss_part *p, int n, double at, double top, double all, double way, double *to) {
+    bool found = false; if (!(all > 0) || !way) return false;
+    for (int first = 0, next; first < n; first = next) {
+        int low = first, high, big = first; double end = p[first].to; for (next = first + 1; next < n && p[next].block == p[first].block; next++) { end = fmax(end, p[next].to); if (p[next].to - p[next].from > p[big].to - p[big].from) big = next; }
+        if (end - p[first].from < all * SS_POST) continue;
+        high = next - 1; while (p[high].to - p[low].from > all && (high > big || low < big)) { if (high > big) high--; else low++; }       // too high: without the comments and the text, then without the header
+        double from = p[low].from, size = p[high].to - from, rest = size - all; int steps = rest > 0 ? (int)ceil(rest / (all * 0.9)) : 0;
+        for (int i = 0; i <= steps; i++) {      // still too high: its beginning, then on to its end
+            double stop = steps ? from + rest * i / steps - top : from + size / 2 - top - all / 2;
+            if ((stop - at) * way > all * SS_HERE && (!found || (stop - *to) * way < 0)) { found = true; *to = stop; }
+        }
+    }
+    if (!found) return false;
+    double low = way > 0 ? at + top + all : *to + top + all, high = way > 0 ? *to + top : at + top, between = 0; if (high - low > all * 0.5) return false;
+    for (int first = 0, next; first < n; first = next) {
+        double end = p[first].to; for (next = first + 1; next < n && p[next].block == p[first].block; next++) end = fmax(end, p[next].to);
+        if (end - p[first].from < all * SS_POST) between += fmax(0, fmin(high, end) - fmax(low, p[first].from));
+    }
+    return between <= all * 0.15;
+}
