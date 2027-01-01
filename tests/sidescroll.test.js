@@ -3,12 +3,12 @@
 const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), path = require("node:path");
 const SOURCE = fs.readFileSync(path.join(__dirname, "..", "tweak.js"), "utf8");
 
-function world({ access = 3, plist = "text", engine = true, saved = {}, scroll = {}, pages = false, delegate = null, config = ["button: cameraCapture; x", "button: volumeUp;"] } = {}) {
-  const w = { logs: [], timers: [], now: 1000, calls: [], defaults: { ...saved }, notes: {}, hidOn: false, blocks: [], running: false, interrupted: false, asked: 0, toasts: [], offsets: [] };
+function world({ access = 3, plist = "text", engine = true, saved = {}, scroll = {}, pages = false, delegate = null, bundle = "test.app", prefs = {}, cell = null, gestures = [], config = ["button: cameraCapture; x", "button: volumeUp;"] } = {}) {
+  const w = { hooks: {}, logs: [], timers: [], now: 1000, calls: [], defaults: { ...saved }, notes: {}, hidOn: false, blocks: [], running: false, interrupted: false, asked: 0, toasts: [], offsets: [] };
   const objects = new Map(), classes = new Map(); let next = 0x1000n;
   // Objects answer to known selectors only, with the right number of arguments, as the engine does.
   function object(kind, methods = {}) {
-    const all = { class: () => cls(kind[0]), isEqual_: o => o === self, isKindOfClass_: c => !!c && kind.includes(c.name_), respondsToSelector_: s => s.replace(/:/g, "_") in all, ...methods }, p = next; next += 16n;
+    const all = { class: () => ({ toString: () => kind[0] }), isEqual_: o => o === self, isKindOfClass_: c => !!c && kind.includes(c.name_), respondsToSelector_: s => s.replace(/:/g, "_") in all, ...methods }, p = next; next += 16n;
     const send = (name, args) => { const key = name.replace(/:/g, "_"), f = all[key]; if (!f) throw new Error("no method " + name + " on " + kind[0]); const colons = (key.replace(/^_+/, "").match(/_/g) || []).length; if (colons !== args.length) throw new Error(name + " takes " + colons); return f(...args) ?? null; };
     const self = new Proxy({}, { set() { throw new Error("no properties"); }, get: (t, k) => k === "call" ? (s, ...a) => send(s, a) : k === "p_" ? p : k === "name_" ? kind.className : k === "toString" || k === Symbol.toPrimitive ? () => all.description ? all.description() : "<" + kind[0] + ">" : typeof k === "string" && k !== "then" ? (...a) => send(k, a) : undefined });
     objects.set(p, self); return self;
@@ -18,7 +18,7 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
   const maker = (name, make) => define(name, { alloc: () => object(["Raw"], make) });
 
   function view(kind, frame, methods = {}) {
-    const v = object(kind, { frame: () => frame, bounds: () => [0, 0, frame[2], frame[3]], setFrame_: f => { frame = f; }, window: () => w.window, superview: () => v_.parent, isHidden: () => false, alpha: () => 1, interactions: () => v_.interactions.slice(), convertRect_toView_: r => [frame[0], frame[1], r[2], r[3]],
+    const v = object(kind, { frame: () => frame, bounds: () => [0, 0, frame[2], frame[3]], setFrame_: f => { frame = f; }, window: () => w.window, superview: () => v_.parent, nextResponder: () => v_.parent, gestureRecognizers: () => v_.gestures || null, isHidden: () => false, alpha: () => 1, interactions: () => v_.interactions.slice(), convertRect_toView_: r => [frame[0], frame[1], r[2], r[3]],
       addInteraction_: i => { v_.interactions.push(i); if (i === w.capture) { w.owner = v; v_.interactions.push(w.buttons = buttons()); } }, removeInteraction_: i => { v_.interactions = v_.interactions.filter(x => x !== i && x !== w.buttons); w.owner = null; },
       insertSubview_atIndex_: s => { parts.get(s).parent = v; }, addSubview_: s => { w.toasts.push(parts.get(s).text); }, removeFromSuperview: () => { v_.parent = null; }, setAutoresizingMask_() {}, ...methods }), v_ = { parent: null, interactions: [] };
     parts.set(v, v_); return v;
@@ -31,9 +31,12 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
   const S = { offset: [0, 0], size: [400, 5000], paging: false, ...scroll };
   const controller = (kind, v, more = {}) => object(kind, { view: () => v, presentedViewController: () => null, childViewControllers: () => [], isViewLoaded: () => true, ...more });
   const root = view(["UIView"], [0, 0, 400, 800]), second = view(["UIView"], [0, 0, 400, 800]);
-  w.window = view(["UIWindow", "UIView"], [0, 0, 400, 800], { rootViewController: () => w.top, hitTest_withEvent_: () => w.hit, safeAreaInsets: () => [60, 0, 34, 0], windowLevel: () => 0 });
-  w.list = view(["UICollectionView", "UIScrollView", "UIView"], [0, 0, 400, 800], { contentOffset: () => S.offset, contentSize: () => S.size, adjustedContentInset: () => [0, 0, 0, 0], isScrollEnabled: () => true, isUserInteractionEnabled: () => true, isPagingEnabled: () => S.paging, delegate: () => w.delegate, setContentOffset_animated_: (o, a) => { S.offset = o; w.offsets.push([...o, a]); } });
-  w.delegate = delegate && object(["Delegate"], delegate(w)); w.hit = pages ? null : w.list;
+  w.window = view(["UIWindow", "UIView"], [0, 0, 400, 800], { rootViewController: () => w.top, hitTest_withEvent_: () => w.hit, convertPoint_toView_: p => p, safeAreaInsets: () => [60, 0, 34, 0], windowLevel: () => 0 });
+  w.list = view(["UICollectionView", "UIScrollView", "UIView"], [0, 0, 400, 800], { contentOffset: () => S.offset, contentSize: () => S.size, adjustedContentInset: () => [0, 0, 0, 0], isScrollEnabled: () => true, isUserInteractionEnabled: () => true, isPagingEnabled: () => S.paging, decelerationRate: () => 0.998, isTracking: () => !!w.touching, visibleCells: () => cell ? [w.cell] : [], delegate: () => w.delegate, setContentOffset_animated_: (o, a) => { S.offset = o; w.offsets.push([...o, a]); } });
+  w.cell = view(["UICollectionViewCell", "UIView"], [0, 0, 400, cell || 100]); parts.get(w.cell).parent = w.list;
+  parts.get(w.cell).gestures = gestures.map(({ name = "UITapGestureRecognizer", taps, allow = true, enabled = true }) => { let state = 0; const g = object([name, ...(name === "UILongPressGestureRecognizer" ? [] : ["UITapGestureRecognizer"])], { isEnabled: () => enabled, numberOfTapsRequired: () => taps, numberOfTouchesRequired: () => 1, view: () => w.cell, state: () => state, delegate: () => object(["GD"], { gestureRecognizerShouldBegin_: () => allow }), setValue_forKey_: (v, k) => { assert.equal(k, "_state"); state = v; }, locationInView_: v => w.hooks["UITapGestureRecognizer locationInView:"]?.(g, () => [0, 0], v) ?? [0, 0],
+    valueForKey_: k => { assert.equal(k, "_targets"); return [object(["UIGestureRecognizerTarget"], { _sendActionWithGestureRecognizer_: x => w.calls.push(`tap ${taps} state ${x.state()} at ${x.locationInView_(w.cell)}`) })]; } }); return g; });
+  w.delegate = delegate && object(["Delegate"], delegate(w)); w.hit = pages ? null : cell || gestures.length ? w.cell : w.list;
   w.top = controller(["UIViewController"], root); w.second = controller(["UIViewController"], second);
   if (pages) { const page = n => controller(["UIViewController"], root, { n: () => n }); let at = page(0);
     w.source = object(["Source"], { pageViewController_viewControllerAfterViewController_: (p, c) => page(c.n() + 1), pageViewController_viewControllerBeforeViewController_: () => null });
@@ -42,8 +45,10 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
 
   // iOS
   define("UIApplication", { sharedApplication: () => application });
-  define("NSBundle", { bundleWithPath_: () => object(["NSBundle"], { load: () => true }), mainBundle: () => object(["NSBundle"], { bundleIdentifier: () => "test.app", objectForInfoDictionaryKey_: () => plist }) });
-  for (const n of ["UIWindowScene", "UINavigationController", "UITabBarController", "UIPageViewController", "UIScrollView", "_UIPhysicalButtonInteraction"]) define(n);
+  define("NSBundle", { bundleWithPath_: () => object(["NSBundle"], { load: () => true }), mainBundle: () => object(["NSBundle"], { bundleIdentifier: () => bundle, objectForInfoDictionaryKey_: () => plist }) });
+  for (const n of ["UIWindowScene", "UINavigationController", "UITabBarController", "UIPageViewController", "UIScrollView", "_UIPhysicalButtonInteraction", "UICollectionViewCell", "UITableViewCell", "UITapGestureRecognizer"]) define(n);
+  define("NSRunLoop", { mainRunLoop: () => object(["NSRunLoop"]) });
+  define("CADisplayLink", { displayLinkWithTarget_selector_: (o, sel) => { let stop = null; return object(["CADisplayLink"], { addToRunLoop_forMode_: () => { stop = timer(1 / 60, () => made.SideScrollListener[sel][1](null, null, null), true); }, invalidate: () => stop() }); } });
   define("NSUserDefaults", { standardUserDefaults: () => object(["NSUserDefaults"], { doubleForKey_: k => w.defaults[k] || 0, boolForKey_: k => !!w.defaults[k], stringForKey_: k => w.defaults[k] || null, setBool_forKey_: (v, k) => { w.defaults[k] = v; }, setDouble_forKey_: (v, k) => { w.defaults[k] = v; }, setObject_forKey_: (v, k) => { w.defaults[k] = v; } }) });
   define("NSNotificationCenter", { defaultCenter: () => object(["NSNotificationCenter"], { removeObserver_: () => { w.notes = {}; }, addObserver_selector_name_object_: (o, s, n) => { w.notes[n] = s; } }) });
   define("NSSet", { setWithObject_: o => set([o]) });
@@ -77,7 +82,7 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
     m: (p, sel) => sel === "alloc" ? p : (w.capture = object(["AVCaptureEventInteraction"], { view: () => w.owner }), raw(w.capture)) };
   const tweak = { active: true, onSwitch: [] };
   const timer = (s, fn, repeat) => { const t = { at: w.now + s, s, fn, repeat }; w.timers.push(t); return () => { w.timers = w.timers.filter(x => x !== t); }; };
-  const api = { cls, log: (...a) => w.logs.push(a.join(" ")), after: (s, fn) => { timer(s, fn, false); }, every: (s, fn) => timer(s, fn, true), onSwitch: fn => tweak.onSwitch.push(fn), always: (...a) => { w.calls.push("always " + a.join(" ")); return () => {}; }, views: n => n === "UIScrollView" && !pages ? [w.list] : [], callback: fn => ({ fn }), device: {},
+  const api = { cls, pref: k => prefs[k] ?? null, onPrefs() {}, hook: (c, sel, fn) => { w.hooks[c + " " + sel] = fn; return true; }, log: (...a) => w.logs.push(a.join(" ")), after: (s, fn) => { timer(s, fn, false); }, every: (s, fn) => timer(s, fn, true), onSwitch: fn => tweak.onSwitch.push(fn), always: (...a) => { w.calls.push("always " + a.join(" ")); return () => {}; }, views: n => n === "UIScrollView" && !pages ? [w.list] : [], callback: fn => ({ fn }), device: {},
     newClass: (name, above, methods) => { made[name] = methods; return define(name, { alloc: () => object(["Raw"], { init: () => object([name, above]), initWithFrame_: f => view([name, above], f) }) }); } };
   if (!engine) { delete api.newClass; delete api.callback; } else known.set("__jinsb", { tools });
   const date = { now: () => w.now * 1000 };
@@ -87,7 +92,9 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
 
   w.pass = s => { const end = w.now + s; for (let n = 0; n < 1000; n++) { const t = tweak.active && w.timers.filter(t => t.at <= end + 1e-9).sort((a, b) => a.at - b.at)[0]; if (!t) break; w.now = Math.max(w.now, t.at); if (t.repeat) t.at += t.s; else w.timers = w.timers.filter(x => x !== t); t.fn(); } w.now = end; };
   w.hid = (y, phase = "Changed", touch = 1) => { w.description = `EventType: TouchSensitiveButton\nPhase:   ${phase}\nNormalizedPositionX: nan\nNormalizedPositionY: ${y}\nTouch: ${touch}\nChildEvents:\n  Phase: Ended\n  Touch: 0`; made.SideScrollListener["sideScrollService:event:"][1](null, null, 0, 1234); };
-  w.stroke = (from, to) => { w.hid(from, "Began"); w.hid(to); w.hid("nan", "Changed", 0); };
+  w.stroke = (from, to, rest = 0.2) => { w.hid(from, "Began"); w.hid(to); w.pass(rest); w.hid("nan", "Changed", 0); };      // the finger rests before it is lifted
+  w.flick = (from, to) => { w.hid(from, "Began"); for (let i = 1; i <= 5; i++) { w.pass(0.016); w.hid(from + (to - from) * i / 5); } w.hid("nan", "Changed", 0); };
+  w.tap = () => { w.hid("0.1", "Began", 0); w.hid(0.1); w.pass(0.05); w.hid("nan", "Changed", 0); };
   w.down = () => w.pressBlock(object(["AVCaptureEvent"], { phase: () => 0 })); w.up = () => w.pressBlock(object(["AVCaptureEvent"], { phase: () => 1 }));
   w.click = (held = 0.05) => { w.down(); w.pass(held); w.up(); };
   w.note = n => made.SideScrollListener[w.notes[n]]?.[1](null, null, null);
@@ -103,39 +110,71 @@ test("starts, keeps Camera Control alone and registers once", () => {
   w.note("UIApplicationWillResignActiveNotification"); assert.ok(!w.running && !w.hidOn && !w.owner);
   w.note("UIApplicationDidBecomeActiveNotification"); w.pass(0.2); assert.ok(w.running && w.hidOn); assert.equal(w.calls.filter(c => c === "registered").length, 1);
 });
-test("a swipe scrolls, and nothing jumps between two contacts", () => {
-  const w = ready({ scroll: { offset: [0, 1000] } }); w.stroke(0.1, 0.3); near(w.S.offset[1], 1000 + 0.2 * 1.6 * 800); assert.equal(w.offsets.length, 1);
-  w.hid(-0.4); assert.equal(w.offsets.length, 1); w.hid(-0.5); near(w.S.offset[1], 1256 - 0.1 * 1.6 * 800);
+test("a swipe scrolls against the original's direction, and nothing jumps between two contacts", () => {
+  const w = ready({ scroll: { offset: [0, 1000] } }); w.stroke(0.3, 0.1); near(w.S.offset[1], 1000 + 0.2 * 1.6 * 800); assert.equal(w.offsets.length, 1);
+  w.hid(-0.5); assert.equal(w.offsets.length, 1); w.hid(-0.4); near(w.S.offset[1], 1256 - 0.1 * 1.6 * 800);
   w.hid("inf"); w.hid(0.4); assert.equal(w.offsets.length, 2);
 });
 test("scrolling stops at both ends; other HID events are ignored", () => {
-  const w = ready(); w.stroke(0.4, -0.4); assert.equal(w.S.offset[1], 0); w.S.offset = [0, 4190]; w.stroke(-0.4, 0.4); assert.equal(w.S.offset[1], 4200);
-  w.eventType = 3n; const n = w.offsets.length; w.stroke(0.4, -0.4); assert.equal(w.offsets.length, n);
+  const w = ready(); w.stroke(-0.4, 0.4); assert.equal(w.S.offset[1], 0); w.S.offset = [0, 4190]; w.stroke(0.4, -0.4); assert.equal(w.S.offset[1], 4200);
+  w.eventType = 3n; const n = w.offsets.length; w.stroke(-0.4, 0.4); assert.equal(w.offsets.length, n);
 });
-test("horizontal content", () => { const w = ready({ scroll: { size: [4000, 800] } }); w.stroke(0, 0.1); near(w.S.offset[0], 0.1 * 1.6 * 400); });
-test("double click: page mode, one turn for each contact", () => {
-  const w = ready(); w.click(); w.pass(0.1); w.click(); w.pass(0.4); assert.equal(w.defaults["SideScrollTweak.mode"], "page"); assert.ok(w.toasts.includes("Page mode"));
-  w.hid(0, "Began"); w.hid(0.25); w.hid(0.5); assert.deepEqual(w.offsets, [[0, 720, true]]);
+test("horizontal content", () => { const w = ready({ scroll: { size: [4000, 800] } }); w.stroke(0.1, 0); near(w.S.offset[0], 0.1 * 1.6 * 400); });
+test("a flick glides on, slows down and ends; the delegate hears all of it", () => {
+  const heard = [], say = n => () => { heard.push(n); }, w = ready({ scroll: { size: [400, 50000] }, delegate: () => ({ scrollViewWillBeginDragging_: say("drag"), scrollViewDidEndDragging_willDecelerate_: (v, d) => { heard.push("lift " + d); }, scrollViewWillBeginDecelerating_: say("glide"), scrollViewDidEndDecelerating_: say("end") }) });
+  w.flick(0.1, -0.1); const at = w.S.offset[1]; near(at, 256); w.pass(0.2); const a = w.S.offset[1] - at; w.pass(0.2); const b = w.S.offset[1] - at - a; assert.ok(a > 100 && b > 0 && b < a, a + " " + b);
+  w.pass(6); const end = w.S.offset[1]; w.pass(1); assert.equal(w.S.offset[1], end); assert.deepEqual(heard, ["drag", "lift true", "glide", "end"]);
 });
-test("triple click off and on, a click resumes, a hold reverses", () => {
+test("the next touch catches the page, and is no tap; so does a finger on the screen", () => {
+  const w = ready({ scroll: { size: [400, 50000] }, gestures: [{ taps: 2 }] }); w.flick(0.1, -0.1); w.pass(0.1); w.tap(); const at = w.S.offset[1]; w.pass(0.1); assert.equal(w.S.offset[1], at); w.tap(); assert.deepEqual(w.calls.filter(c => /^tap/.test(c)), []);
+  w.pass(1); w.flick(0.1, -0.1); w.touching = true; w.pass(0.1); const b = w.S.offset[1]; w.pass(1); assert.equal(w.S.offset[1], b);
+});
+test("a video feed snaps: one on for a flick, back for a small move, never two", () => {
+  for (const o of [{ scroll: { paging: true, offset: [0, 800] } }, { scroll: { offset: [0, 800] }, cell: 800 }]) {
+    let w = ready(o); w.flick(0.05, -0.05); assert.deepEqual(w.offsets.at(-1), [0, 1600, true]); w.pass(1);
+    w.flick(-0.05, 0.05); assert.deepEqual(w.offsets.at(-1), [0, 800, true]); w.pass(1);
+    w.stroke(0.1, 0); assert.deepEqual(w.offsets.at(-1), [0, 800, true]); w.pass(1);
+    w.flick(0.5, -0.5); assert.ok(w.offsets.every(([, y]) => y <= 1600)); assert.deepEqual(w.offsets.at(-1), [0, 1600, true]);
+  }
+});
+test("a feed that chooses its own target", () => {
+  const w = ready({ delegate: w => ({ scrollViewWillEndDragging_withVelocity_targetContentOffset_: (v, speed, at) => { w.speed = speed; w.memory[at] = [0, 777]; }, scrollViewDidEndDecelerating_: () => w.calls.push("settled") }) });
+  w.flick(0.1, -0.1); assert.deepEqual(w.offsets.at(-1), [0, 777, true]); assert.ok(w.speed[1] > 1 && w.speed[1] <= 5); w.pass(0.5); assert.ok(w.calls.includes("settled"));
+});
+test("whole pages, by the setting", () => { const w = ready({ prefs: { pages: true } }); w.hid(0, "Began"); w.hid(-0.25); w.hid(-0.5); assert.deepEqual(w.offsets, [[0, 720, true]]); });
+test("double tap and double press like once, where the finger would be", () => {
+  const w = ready({ cell: 800, gestures: [{ taps: 1 }, { name: "UITextTapRecognizer", taps: 2 }, { taps: 2, allow: false }, { name: "AppTap", taps: 2 }] }), taps = () => w.calls.filter(c => /^tap/.test(c));
+  w.tap(); w.pass(0.1); w.tap(); assert.deepEqual(taps(), ["tap 2 state 3 at 200,400"]); w.pass(1); assert.equal(taps().length, 1); assert.equal(w.offsets.length, 0); assert.ok(w.logs.includes("like: AppTap on UICollectionViewCell"), w.logs.join("\n"));
+  w.click(); w.pass(0.1); w.click(); w.pass(0.5); assert.deepEqual(taps().slice(1), ["tap 2 state 3 at 200,400"]);
+  w.tap(); w.pass(0.6); w.tap(); w.pass(1); assert.equal(taps().length, 2);
+});
+test("a finger that stays after a press is no tap", () => {
+  const w = ready({ cell: 800, gestures: [{ taps: 2 }] });
+  for (let i = 0; i < 2; i++) { w.hid(0.1, "Began"); w.click(0.02); w.hid(0.1); w.pass(0.02); w.hid("nan", "Changed", 0); w.pass(0.1); }
+  w.pass(0.5); assert.deepEqual(w.calls.filter(c => /^tap/.test(c)), ["tap 2 state 3 at 200,400"]);
+});
+test("a press pauses a video, and opens nothing in an ordinary feed", () => {
+  const press = o => { const w = ready(o); w.click(); w.pass(0.4); return w; }, gestures = [{ taps: 2 }, { taps: 1 }];
+  assert.ok(press({ cell: 800, gestures }).calls.includes("tap 1 state 3 at 200,400"));
+  const w = press({ cell: 200, gestures }); assert.ok(!w.calls.some(c => /^tap/.test(c)) && w.toasts.includes("Nothing to pause here") && w.logs.some(l => /Gestures: UITap/.test(l)));
+  assert.ok(press({ cell: 200, gestures, bundle: "com.zhiliaoapp.musically" }).calls.some(c => /^tap 1/.test(c)));
+});
+test("an ordinary YouTube video is not skipped by a like", () => { const w = ready({ bundle: "com.google.ios.youtube", cell: 200, gestures: [{ taps: 2 }] }); w.tap(); w.pass(0.1); w.tap(); assert.ok(!w.calls.some(c => /^tap/.test(c))); });
+test("triple press off and on, a press turns it on, a hold reverses", () => {
   const w = ready({ scroll: { offset: [0, 1000] } }), three = () => { w.click(); w.pass(0.1); w.click(); w.pass(0.1); w.click(); };
-  three(); assert.equal(w.defaults["SideScrollTweak.paused"], true); w.stroke(0, 0.2); assert.equal(w.offsets.length, 0);
+  three(); assert.equal(w.defaults["SideScrollTweak.paused"], true); w.stroke(0, 0.2); w.tap(); w.pass(0.1); w.tap(); assert.equal(w.offsets.length, 0);
   w.pass(1); w.click(); w.pass(0.4); assert.equal(w.defaults["SideScrollTweak.paused"], false);
-  w.click(0.7); assert.equal(w.defaults["SideScrollTweak.inverted"], true); w.stroke(0, 0.1); near(w.S.offset[1], 1000 - 128);
+  w.click(0.7); assert.equal(w.defaults["SideScrollTweak.inverted"], true); w.stroke(0.1, 0); near(w.S.offset[1], 1000 - 128);
 });
-test("click, hold, drag: sensitivity of the mode", () => {
+test("press, hold, drag: sensitivity of the mode", () => {
   const w = ready(); w.click(); w.pass(0.1); w.down(); w.pass(0.4); w.hid(0); w.hid(-0.05); w.hid(-0.25); w.pass(0.1); w.up();
   near(w.defaults["SideScrollTweak.sensitivity.scroll"], 1.4); assert.ok(w.toasts.includes("Scroll sensitivity 140%")); assert.equal(w.offsets.length, 0);
-  w.stroke(0, 0.1); near(w.S.offset[1], 128 * 1.4);
+  w.hid("nan", "Changed", 0); w.stroke(0.1, 0); near(w.S.offset[1], 128 * 1.4);
 });
-test("a snapping feed chooses its own target", () => {
-  const w = ready({ saved: { "SideScrollTweak.mode": "page" }, delegate: w => ({ scrollViewWillEndDragging_withVelocity_targetContentOffset_: (v, speed, at) => { w.calls.push("ending " + speed); w.memory[at] = [0, 777]; }, scrollViewDidEndDecelerating_: () => w.calls.push("settled") }) });
-  w.stroke(0, 0.3); assert.deepEqual(w.offsets, [[0, 777, true]]); assert.ok(w.calls.includes("ending 0,2")); w.pass(0.5); assert.ok(w.calls.includes("settled"));
-});
-test("a page-curl reader turns without a scroll view", () => { const w = ready({ pages: true }); w.stroke(0, 0.3); w.stroke(0, 0.3); assert.deepEqual(w.calls.filter(c => /page |turned/.test(c)), ["page 1 0", "turned", "page 2 0", "turned"]); });
+test("a page-curl reader turns without a scroll view", () => { const w = ready({ pages: true }); w.stroke(0.3, 0); w.stroke(0.3, 0); assert.deepEqual(w.calls.filter(c => /page |turned/.test(c)), ["page 1 0", "turned", "page 2 0", "turned"]); });
 test("follows the top view controller", () => { const w = ready(), was = w.owner; w.top = w.second; w.pass(1); assert.ok(w.running && w.hidOn && w.owner === was); assert.equal(w.logs.filter(l => l === "running").length, 2); });
 test("an interrupted session pauses, a dead one ends", () => {
-  const w = ready(); w.interrupted = true; w.pass(0.6); w.stroke(0, 0.2); assert.equal(w.offsets.length, 0); w.interrupted = false; w.pass(0.6); w.stroke(0, 0.2); assert.equal(w.offsets.length, 1);
+  const w = ready(); w.interrupted = true; w.pass(0.6); w.stroke(0.2, 0); assert.equal(w.offsets.length, 0); w.interrupted = false; w.pass(0.6); w.stroke(0.2, 0); assert.equal(w.offsets.length, 1);
   w.running = false; w.pass(0.6); assert.ok(!w.hidOn && w.toasts.some(t => /unavailable/.test(t)));
 });
 test("switched off it is gone, switched on it is back", () => { const w = ready(); w.turn(false); assert.ok(!w.running && !w.hidOn && !w.owner); assert.deepEqual(w.notes, {}); w.turn(true); w.pass(0.3); assert.ok(w.running && w.hidOn); });

@@ -3,7 +3,7 @@
 Scroll and turn pages in apps with the iPhone's Camera Control. A jinsb port of the
 [SideScroll](https://github.com/magnickolas/SideScroll) tweak by magnickolas (MIT).
 
-**Not yet tested on a device.** The tests run the script against a stand-in for iOS.
+The tests run the script against a stand-in for iOS.
 
 Needs an iPhone with Camera Control, iOS 27.0 to 27.2.1, and jinsb 2.4.0 or later with "Stay without jinsb" on.
 
@@ -19,17 +19,21 @@ Injection lasts until the app is closed.
 
 | Gesture | Action |
 | --- | --- |
-| Swipe | Scroll or turn a page |
-| Click | Resume if off |
-| Double click | Switch between scrolling and paging |
-| Hold 0.6 s, release | Reverse direction |
-| Triple click | Off / on |
-| Click, hold the second click, drag | Sensitivity of the current mode |
+| Swipe | Scroll like a finger: the page follows and glides on, videos snap to the next one |
+| Press | Pause or play a full-screen video. If SideScroll is off: turn it on |
+| Double tap (light) or double press | Like |
+| Press and hold 0.6 s, release | Reverse direction |
+| Triple press | Off / on |
+| Press, hold the second press, drag | Sensitivity |
+
+Like and pause send the app's own tap gesture for the middle of the screen, so they do what a tap there does in that app.
+Press only works when one video fills the screen, because elsewhere a tap could open a post.
+"Turn whole pages instead of scrolling" is in the tweak's settings in jinsb.
 
 ## Change it
 
 - Another app: add its name and bundle identifier to `apps.json`. The app must declare camera use (`NSCameraUsageDescription`).
-- Other click actions: `CONFIG` at the top of `tweak.js`.
+- Other press and tap actions: `CONFIG` at the top of `tweak.js`.
 - Build: `python3 build.py`. Test: `node --test`.
 
 The script uses `__jinsb.tools`, `newClass` and `callback`. jinsb's own tweaks use them too, but they are not part of its

@@ -3,7 +3,9 @@
 //
 // Like the original it lives inside the app. The app's own camera session (image delivery disabled) gives it Camera Control,
 // an AVCaptureEventInteraction reports the presses, and an IOHID monitor reports the finger on the strip.
-// Differences are where a jinsb script cannot do what Swift does:
+// It feels like a finger on the screen: the page follows, glides on after a flick, and videos snap to the next one. A double tap
+// likes, a press pauses. Both use the app's own tap gestures, so they do what the app does for a tap in the middle of the screen.
+// Other differences are where a jinsb script cannot do what Swift does:
 //  * the HID callback is a method of a class made with newClass(): a method's code takes (self, _cmd, a, b), which is exactly
 //    (target, refcon, service, event);
 //  * the session is polled instead of observed, because its notifications can come on threads a script must not run on;
@@ -12,8 +14,8 @@
 
 // ---------------- settings (Config.swift) ----------------
 const CONFIG = {
-  initialMode: "scroll",                         // or "page"
-  click: "resume", doubleClick: "toggleMode", longClick: "reverseDirection", tripleClick: "toggleEnabled",      // or "none"
+  click: "pause", doubleClick: "like", doubleTap: "like", longClick: "reverseDirection", tripleClick: "toggleEnabled",      // or "none"
+  tapTime: 0.3, tapGap: 0.35, tapTravel: 0.02,   // a tap on the strip: how long, how far apart, how much movement
   clickInterval: 0.3, longPress: 0.6, sensitivityHold: 0.35, sensitivityDrag: 0.035, sensitivityMin: 0.01, sensitivityMax: 2.5,
 };
 const SPEED = 1.6;                               // visible heights per full stroke of the strip (a full stroke is roughly 0.8)
@@ -25,11 +27,12 @@ function pageThreshold(sensitivity) {            // page turns stay within one s
 
 // ---------------- what the finger does (Input.swift) ----------------
 class StripInput {
-  constructor() { this.contact = 0; this.last = null; this.pressed = false; }
-  finishTouch() { this.last = null; }
-  beginPress() { this.pressed = true; this.last = null; }
-  endPress() { if (!this.pressed) return false; this.pressed = false; this.last = null; return true; }
-  // The description of a HID event -> { contact, delta } for a movement, else null. delta: previous minus current position.
+  constructor() { this.contact = 0; this.last = null; this.pressed = false; this.stale = false; }
+  lift(phase) { const was = this.last; this.last = null; return was ? [{ phase, contact: this.contact }] : []; }
+  beginPress() { this.pressed = true; return this.lift("cancelled"); }
+  endPress() { if (!this.pressed) return false; this.pressed = false; this.last = null; this.stale = true; return true; }
+  // The description of a HID event -> [{ phase, contact, delta, fresh }]. delta: previous minus current position.
+  // fresh: the finger came down for this; what is left of it after a press is no tap.
   receive(description) {
     const found = {};
     for (const line of description.split(/[\r\n]+/)) {       // exact keys of the event itself, never of a nested one
@@ -39,12 +42,18 @@ class StripInput {
     }
     const phase = found["Phase:"], touch = found["Touch:"], y = Number(found["NormalizedPositionY:"]);
     const time = /^\d+$/.test(found["Timestamp:"] || "") ? Number(found["Timestamp:"]) : null;
-    if (time !== null && this.last && this.last.time !== null && time < this.last.time) return null;
-    if ((phase !== "Began" && phase !== "Changed") || touch !== "1" || !Number.isFinite(y) || Math.abs(y) > 1) { this.last = null; return null; }
+    if (time !== null && this.last && this.last.time !== null && time < this.last.time) return [];
+    if (phase === "Ended" || (phase === "Changed" && touch === "0")) { this.stale = false; return this.lift("ended"); }
+    if ((phase !== "Began" && phase !== "Changed") || touch !== "1" || !Number.isFinite(y) || Math.abs(y) > 1) return this.lift("cancelled");
     const before = this.last;
+    if (phase === "Began" || !before) {
+      const events = this.lift("cancelled");
+      this.last = { y, time };
+      events.push({ phase: "began", contact: ++this.contact, fresh: !this.stale });
+      return events;
+    }
     this.last = { y, time };
-    if (phase === "Began" || !before) { this.contact++; return null; }
-    return before.y === y ? null : { contact: this.contact, delta: before.y - y };
+    return before.y === y ? [] : [{ phase: "moved", contact: this.contact, delta: before.y - y }];
   }
 }
 class PageTurner {                               // at most one turn for each contact
@@ -114,9 +123,10 @@ function sideScroll(engine) {
     if (!description) return;
     let text;
     try { text = engine.nativeAt(description); } finally { C("CFRelease", description); }
-    const move = input.receive(String(text));
-    if (!move) return;
-    if (input.pressed) adjustSensitivity(move); else swipe(move);
+    for (const e of input.receive(String(text))) {
+      if (!input.pressed) finger(e);
+      else if (e.phase === "moved") adjustSensitivity(e);
+    }
   }
 
   // ---------------- the presses (SideScroll.swift) ----------------
@@ -125,7 +135,7 @@ function sideScroll(engine) {
   let interaction = null;
   function pressEvent(phase) {
     if (state !== "running") return;
-    if (phase === 0) { input.beginPress(); press("began"); }
+    if (phase === 0) { input.beginPress().forEach(finger); lastTap = 0; press("began"); }
     else if (phase === 1) { if (input.endPress()) press("ended"); }
     else if (input.endPress()) press("cancelled");
   }
@@ -199,7 +209,7 @@ function sideScroll(engine) {
   function halt(next) {
     if (state === "stopped") return;
     generation++; starting = null; state = next;
-    input.endPress(); input.finishTouch(); cancelClicks(); aim = null;
+    cancelInput();
     safely("strip", stopStrip);
     if (interaction) safely("interaction", () => { const v = interaction.view(); if (v) v.removeInteraction_(interaction); });
     interaction = null;
@@ -209,7 +219,7 @@ function sideScroll(engine) {
     if (starting || (state !== "starting" && state !== "running")) return;
     const now = sessionState();
     if (now === "running" && state === "starting") { state = "running"; log("running"); }
-    else if (now === "interrupted" && state === "running") { state = "starting"; input.endPress(); input.finishTouch(); cancelClicks(); log("interrupted"); }
+    else if (now === "interrupted" && state === "running") { state = "starting"; cancelInput(); log("interrupted"); }
     else if (now === "failed") { halt("failed"); session = null; toast("SideScroll unavailable (camera session)"); }
   }
 
@@ -267,20 +277,39 @@ function sideScroll(engine) {
   const defaults = cls("NSUserDefaults").standardUserDefaults(), KEY = "SideScrollTweak.";       // the original's keys
   const inRange = v => v >= CONFIG.sensitivityMin && v <= CONFIG.sensitivityMax;
   function savedSensitivity(m) { const own = defaults.doubleForKey_(KEY + "sensitivity." + m), old = defaults.doubleForKey_(KEY + "sensitivity"); return inRange(own) ? own : inRange(old) ? old : 1; }
-  const savedMode = defaults.stringForKey_(KEY + "mode");
-  let mode = savedMode === "scroll" || savedMode === "page" ? savedMode : CONFIG.initialMode;
+  const modeNow = () => pref("pages") ? "page" : "scroll";
+  let mode = modeNow();
   let paused = defaults.boolForKey_(KEY + "paused"), inverted = defaults.boolForKey_(KEY + "inverted");
   const sensitivity = { scroll: savedSensitivity("scroll"), page: savedSensitivity("page") };
   const turner = new PageTurner(pageThreshold(sensitivity.page)), clicks = new ClickSequence();
-  let clickTurn = 0, aim = null;                 // aim: { contact, target, pages } of the finger that is down
+  let clickTurn = 0, lastTap = 0, drag = null;   // drag: the finger that is on the strip
 
-  function swipe({ contact, delta }) {
-    if (paused || !window) return;
-    const by = inverted ? delta : -delta;
-    if (mode === "page") { const turn = turner.consume(contact, by); if (turn) turnPage(turn, findTarget(window)); return; }
-    if (!aim || aim.contact !== contact || (aim.target && !aim.target.view.window())) { const target = findTarget(window); aim = { contact, target }; }
-    if (aim.target) scrollBy(aim.target, by * SPEED * sensitivity.scroll);
-    else { const turn = turner.consume(contact, by); if (turn) turnPage(turn, null); }        // page-curl readers have no scroll view
+  function finger(e) {
+    if (e.phase === "began") { const caught = stopGlide(); drag = { contact: e.contact, since: seconds(), tap: e.fresh && !caught, way: 0, target: undefined, held: null }; return; }
+    const d = drag;
+    if (!d || d.contact !== e.contact) return;
+    if (e.phase === "moved") { d.way += Math.abs(e.delta); if (!paused && window) swipe(d, inverted ? -e.delta : e.delta); return; }
+    drag = null;
+    if (d.held) release(d.held, e.phase === "ended");
+    else if (e.phase === "ended" && d.tap && d.way <= CONFIG.tapTravel && seconds() - d.since <= CONFIG.tapTime) tapped();
+  }
+  function tapped() {
+    const now = seconds(), second = now - lastTap <= CONFIG.tapGap;
+    lastTap = second ? 0 : now;
+    if (second && !paused) perform(CONFIG.doubleTap);
+  }
+  function swipe(d, by) {
+    if (mode === "page") { const turn = turner.consume(d.contact, by); if (turn) turnPage(turn, findTarget(window)); return; }
+    if (d.way <= CONFIG.tapTravel && !d.held) { d.late = (d.late || 0) + by; return; }       // may still be a tap
+    if (d.late) { by += d.late; d.late = 0; }
+    if (d.target === undefined || (d.target && !d.target.view.window())) { d.target = findTarget(window); d.held = d.target ? grab(d.target) : null; }
+    if (d.held) follow(d.held, by * SPEED * sensitivity.scroll);
+    else { const turn = turner.consume(d.contact, by); if (turn) turnPage(turn, null); }        // page-curl readers have no scroll view
+  }
+  function cancelInput() {
+    input.endPress(); input.lift(); input.stale = false; cancelClicks(); lastTap = 0;
+    const d = drag; drag = null;
+    safely("glide", () => { stopGlide(); if (d && d.held) release(d.held, false); });
   }
   function turnPage(direction, target) {
     if (target) return pageBy(target, direction);
@@ -312,9 +341,10 @@ function sideScroll(engine) {
       if (mode === "page") turner.threshold = pageThreshold(v);
       toast(sensitivityText(v));
     }
-    else if (action === "resume") { if (paused) setPaused(false); }        // presses are heard while it is off
     else if (action === "toggleEnabled") setPaused(!paused);
-    else if (action === "toggleMode") { mode = mode === "scroll" ? "page" : "scroll"; aim = null; defaults.setObject_forKey_(mode, KEY + "mode"); toast(mode === "scroll" ? "Scroll mode" : "Page mode"); }
+    else if (action === "pause" && paused) setPaused(false);               // presses are heard while it is off
+    else if (action === "pause") pauseVideo();
+    else if (action === "like") { if (!paused) likeThis(); }
     else if (action === "reverseDirection") { inverted = !inverted; defaults.setBool_forKey_(inverted, KEY + "inverted"); toast(inverted ? "Direction reversed" : "Direction normal"); }
   }
 
@@ -354,19 +384,93 @@ function sideScroll(engine) {
     const low = -m.left; return [clamp(x + by, low, Math.max(low, m.width + m.right - m.w)), y];
   }
   const visibleLength = (m, vertical) => vertical ? m.h - m.top - m.bottom : m.w - m.left - m.right;
-  function scrollBy({ view, vertical }, fraction) {          // a part of the visible length
-    const m = measure(view);
-    view.setContentOffset_animated_(clamped(m, vertical, [m.x, m.y], fraction * visibleLength(m, vertical)), false);
+  const along = (m, vertical) => vertical ? m.y : m.x;
+
+  // ---------------- the page under the finger ----------------
+  // A scroll view tells its delegate what a finger does; snapping feeds (Reels, TikTok) choose their next video and start it from that.
+  let glide = null, settling = null;             // glide: the page goes on by itself; settling: it goes to a place iOS animates to
+  function grab({ view, vertical }) {
+    const m = measure(view), all = visibleLength(m, vertical), full = vertical ? m.h : m.w;
+    let page = view.isPagingEnabled() ? full : 0;
+    if (!page && responds(view, "visibleCells")) {           // a feed with one video for each screen snaps, too
+      const cell = view.visibleCells()[0], [, , w, h] = cell ? cell.bounds() : [0, 0, 0, 0], size = vertical ? h : w;
+      if (size >= all * 0.9 && size <= full * 1.05) page = size;
+    }
+    const edge = vertical ? -m.top : -m.left, at = along(m, vertical), from = page ? Math.round((at - edge) / page) * page + edge : at;
+    tell(view.delegate(), "scrollViewWillBeginDragging:", view);
+    return { view, vertical, page, from, track: [[seconds(), at]] };
   }
+  function follow(held, fraction) {              // a part of the visible length
+    const { view, vertical, page, from, track } = held, m = measure(view), at = along(m, vertical);
+    let to = at + fraction * visibleLength(m, vertical);
+    if (page) to = clamp(to, from - page, from + page);      // one video for each swipe
+    const offset = clamped(m, vertical, [m.x, m.y], to - at);
+    view.setContentOffset_animated_(offset, false);
+    track.push([seconds(), offset[vertical ? 1 : 0]]);
+    if (track.length > 12) track.shift();
+  }
+  function speedOf(track) {                      // points per millisecond, as iOS counts it; 0 if the finger rested before it was lifted
+    const now = seconds(), recent = track.filter(([t]) => now - t <= 0.12), first = recent[0], last = recent[recent.length - 1];
+    if (recent.length < 2 || now - last[0] > 0.08) return 0;
+    return clamp((last[1] - first[1]) / Math.max(8, (last[0] - first[0]) * 1000), -5, 5);
+  }
+  function release(held, lifted) {
+    const { view, vertical, page, from, track } = held;
+    if (!view.window()) return;
+    const m = measure(view), delegate = view.delegate(), speed = lifted ? speedOf(track) : 0, at = along(m, vertical), rate = clamp(view.decelerationRate() || 0.998, 0.9, 0.9995);
+    const moved = at - from, way = Math.abs(speed) > 0.15 ? Math.sign(speed) : Math.abs(moved) > page * 0.3 ? Math.sign(moved) : 0;
+    const to = page ? from + way * page : at + speed * rate / (1 - rate), wish = clamped(m, vertical, [m.x, m.y], to - at);
+    let offset = wish, snaps = page > 0;
+    if (responds(delegate, ENDING)) {
+      const target = pointInMemory(wish);
+      delegate.call(ENDING, view, vertical ? [0, speed] : [speed, 0], target.at);
+      const chosen = target.read();
+      if (chosen.every(Number.isFinite) && Math.abs(chosen[0] - wish[0]) + Math.abs(chosen[1] - wish[1]) > 1) { offset = clamped(measure(view), vertical, chosen, 0); snaps = true; }
+    }
+    const left = offset[vertical ? 1 : 0] - at, goes = snaps || Math.abs(left) > 0.5;       // (a video that is there already is told, too: that starts it)
+    tell(delegate, "scrollViewDidEndDragging:willDecelerate:", view, goes);
+    if (!goes) return;
+    tell(delegate, "scrollViewWillBeginDecelerating:", view);
+    if (snaps) settle(view, offset); else startGlide(view, vertical, left, rate);
+  }
+  function settle(view, offset) {                // about 0.3 s; the end is told once it is there
+    const mine = settling = { view };
+    view.setContentOffset_animated_(offset, true);
+    after(0.4, () => { if (settling === mine) { settling = null; endDeceleration(view); } });
+  }
+  const endDeceleration = view => { if (view.window()) tell(view.delegate(), "scrollViewDidEndDecelerating:", view); };
+  function startGlide(view, vertical, left, rate) {
+    const link = cls("CADisplayLink").displayLinkWithTarget_selector_(listener, "sideScrollFrame:");
+    glide = { view, vertical, left, rate, since: seconds(), done: 0, link };
+    link.addToRunLoop_forMode_(cls("NSRunLoop").mainRunLoop(), "kCFRunLoopCommonModes");
+  }
+  function glideFrame() {
+    const g = glide;
+    if (!g) return;
+    if (!g.view.window() || g.view.isTracking()) return stopGlide();         // (a finger on the screen takes over)
+    // What is left gets smaller by the same factor each millisecond. Steps, not places: the app may add content above meanwhile.
+    const done = g.left * (1 - Math.pow(g.rate, (seconds() - g.since) * 1000)), m = measure(g.view), to = clamped(m, g.vertical, [m.x, m.y], done - g.done);
+    const wanted = along(m, g.vertical) + done - g.done, hit = Math.abs(to[g.vertical ? 1 : 0] - wanted) > 0.01;
+    g.view.setContentOffset_animated_(to, false);
+    g.done = done;
+    if (hit || Math.abs(g.left - done) < 0.5) stopGlide();
+  }
+  function stopGlide() {                         // true: the page was moving
+    const g = glide, s = settling;
+    glide = null; settling = null;
+    if (g) { g.link.invalidate(); endDeceleration(g.view); } else if (s) endDeceleration(s.view);
+    return !!(g || s);
+  }
+
+  const ENDING = "scrollViewWillEndDragging:withVelocity:targetContentOffset:";
   const tell = (delegate, selector, ...args) => { if (responds(delegate, selector)) delegate.call(selector, ...args); };
   function pointInMemory(point) {                // a CGPoint a delegate can change
     const memory = cls("NSMutableData").dataWithLength_(16), Value = cls("NSValue");
     Value.valueWithCGPoint_(point).call("getValue:size:", memory.mutableBytes(), 16);
     return { at: memory.mutableBytes(), read: () => Value.call("valueWithBytes:objCType:", memory.mutableBytes(), "{CGPoint=dd}").CGPointValue() };
   }
-  // Like the flick of a finger, so that snapping feeds (Reels, TikTok) choose their own next item and start its video.
-  function pageBy({ view, vertical }, sign) {
-    const m = measure(view), delegate = view.delegate(), ENDING = "scrollViewWillEndDragging:withVelocity:targetContentOffset:", snaps = responds(delegate, ENDING);
+  function pageBy({ view, vertical }, sign) {    // a whole page, for "Turn whole pages"
+    const m = measure(view), delegate = view.delegate(), snaps = responds(delegate, ENDING);
     const paging = view.isPagingEnabled(), size = vertical ? m.h : m.w, all = visibleLength(m, vertical);
     let offset = clamped(m, vertical, [m.x, m.y], sign * (snaps ? all : paging ? size : all * 0.9));       // (a little overlap, to keep one's place)
     if (paging && size > 0) { const i = vertical ? 1 : 0; offset[i] = Math.round(offset[i] / size) * size; offset = clamped(m, vertical, offset, 0); }
@@ -379,8 +483,74 @@ function sideScroll(engine) {
     }
     tell(delegate, "scrollViewDidEndDragging:willDecelerate:", view, true);
     tell(delegate, "scrollViewWillBeginDecelerating:", view);
-    view.setContentOffset_animated_(offset, true);          // about 0.3 s; the end is told once it has settled
-    after(0.4, () => { if (view.window()) tell(view.delegate(), "scrollViewDidEndDecelerating:", view); });
+    settle(view, offset);
+  }
+
+  // ---------------- like and pause ----------------
+  const BUNDLE = String(cls("NSBundle").mainBundle().bundleIdentifier()), starts = (...ids) => ids.some(id => BUNDLE.startsWith(id));
+  const VIDEO_APP = starts("com.zhiliaoapp.musically", "com.ss.iphone.ugc"), YOUTUBE = starts("com.google.ios.youtube");
+  // If no gesture is found: what the apps call themselves for a double tap, from the nearest responder outwards.
+  const LIKES = [["gestureController:didObserveDoubleTap:", null, null], ["_handleDoubleTapGesture:", null], ["_onDoubleTap:", null], ["onVideoPlayerViewDoubleClicked:", null]];
+  const nameOf = o => String(o.class());
+  const middle = () => { const [, , W, H] = window.bounds(); return [W / 2, H / 2]; };
+  function underMiddle() { const list = []; for (let v = window.hitTest_withEvent_(middle(), null); v && list.length < 80; v = v.superview()) list.push(v); return list; }
+  // One video fills the screen. Anywhere else a tap in the middle could open a post or a link.
+  function fillsScreen(chain) {
+    const H = window.bounds()[3];
+    return VIDEO_APP || chain.some(v => (v.isKindOfClass_(cls("UICollectionViewCell")) || v.isKindOfClass_(cls("UITableViewCell"))) && v.bounds()[3] >= H * 0.6);
+  }
+  function tapGestures(chain, taps) {            // the app's own ones a finger there would reach, the nearest first
+    const list = [];
+    for (const v of chain) for (const g of v.gestureRecognizers() || []) {
+      if (!g.isKindOfClass_(cls("UITapGestureRecognizer")) || !g.isEnabled() || g.numberOfTapsRequired() !== taps || g.numberOfTouchesRequired() !== 1) continue;
+      const name = nameOf(g), delegate = g.delegate();
+      if (name !== "UITapGestureRecognizer" && /^(_?UI|WK|_WK)/.test(name)) continue;           // those of iOS: text, web pages
+      if (responds(delegate, "gestureRecognizerShouldBegin:") && !safely("gesture", () => delegate.gestureRecognizerShouldBegin_(g))) continue;
+      list.push(g);
+    }
+    return list;
+  }
+  let firing = null, placed = false;
+  function fire(gesture) {                       // sends what the gesture sends when a finger has done it
+    const targets = gesture.call("valueForKey:", "_targets") || [];
+    if (!targets.length) return false;
+    if (!placed) {                               // it was not touched, so it does not know where: in the middle
+      placed = true;
+      hook("UITapGestureRecognizer", "locationInView:", (self, orig, view) => firing && same(self, firing) ? (view ? window.convertPoint_toView_(middle(), view) : middle()) : orig());
+    }
+    const was = gesture.state(), state_ = v => { try { gesture.call("setValue:forKey:", v, "_state"); } catch (e) { log("gesture state: " + e.message); } };
+    let sent = false;
+    firing = gesture; state_(3);                 // 3: ended, which handlers ask for
+    try {
+      for (const t of targets) {
+        if (responds(t, "_sendActionWithGestureRecognizer:")) { t.call("_sendActionWithGestureRecognizer:", gesture); sent = true; continue; }
+        const action = /action=([^,)\s]+)/.exec(String(t)), target = t.call("valueForKey:", "_target");
+        if (action && target) { if (action[1].endsWith(":")) target.call(action[1], gesture); else target.call(action[1]); sent = true; }
+      }
+    } finally { state_(was); firing = null; }
+    return sent;
+  }
+  function tapMiddle(taps, chain) {
+    for (const g of tapGestures(chain, taps)) if (safely("tap", () => fire(g))) { log((taps === 2 ? "like: " : "pause: ") + nameOf(g) + " on " + nameOf(g.view())); return true; }
+    return false;
+  }
+  function report(what, chain) {                 // for the log: what is there instead
+    const all = []; for (const v of chain) for (const g of v.gestureRecognizers() || []) all.push(nameOf(g) + "@" + nameOf(v));
+    log(what + ": nothing to use. Views: " + chain.slice(0, 12).map(nameOf).join(" < ") + ". Gestures: " + all.slice(0, 24).join(", "));
+  }
+  function likeThis() {
+    const chain = underMiddle();
+    if (!(YOUTUBE && !fillsScreen(chain))) {     // (a double tap on an ordinary YouTube video skips)
+      if (tapMiddle(2, chain)) return;
+      for (let r = chain[0], n = 0; r && n < 100; r = r.nextResponder(), n++) for (const [selector, ...args] of LIKES)
+        if (responds(r, selector) && safely("like", () => { r.call(selector, ...args); return true; })) return log("like: " + nameOf(r) + " " + selector);
+    }
+    report("like", chain); toast("Nothing to like here");
+  }
+  function pauseVideo() {
+    const chain = underMiddle();
+    if (fillsScreen(chain) && tapMiddle(1, chain)) return;
+    report("pause", chain); toast("Nothing to pause here");
   }
 
   function findPages(w) {                        // a visible UIPageViewController with a data source
@@ -436,6 +606,7 @@ function sideScroll(engine) {
   const listener = newClass(LISTENER, "NSObject", {
     "sideScrollWake:": ["v24@0:8@16", () => activate()],
     "sideScrollSleep:": ["v24@0:8@16", () => halt("stopped")],
+    "sideScrollFrame:": ["v24@0:8@16", () => glideFrame()],
     [HID_EVENT]: ["v32@0:8^v16^v24", (self, orig, service, event) => stripEvent(event)],
   }).alloc().init();
   const NOTES = { UIApplicationDidBecomeActiveNotification: "sideScrollWake:", UISceneDidActivateNotification: "sideScrollWake:", UIWindowDidBecomeKeyNotification: "sideScrollWake:", UIApplicationWillResignActiveNotification: "sideScrollSleep:" };
@@ -450,10 +621,11 @@ function sideScroll(engine) {
     halt("stopped"); dropToast();
     if (anchor) safely("anchor", () => anchor.removeFromSuperview());
   });
+  onPrefs(() => { mode = modeNow(); });
   listen(true);
   every(0.5, watch);
   after(0, () => activate());                    // jinsb comes in when the app is active already
-  log("ready in " + cls("NSBundle").mainBundle().bundleIdentifier());
+  log("ready in " + BUNDLE);
 }
 
 if (typeof __jinsb === "undefined" || !__jinsb.tools || typeof newClass !== "function" || typeof callback !== "function")
