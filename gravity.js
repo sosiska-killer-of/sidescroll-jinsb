@@ -3,7 +3,7 @@
 // Addition: shake-to-activate via CMMotionManager accelerometer, selectable alongside or
 // instead of the two-finger double-tap. This file is GPL-3.0; see LICENSE-GPL-3.0.txt.
 // The rest of this repository remains MIT (see LICENSE).
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const TARGET_CLS = "SBReachabilityTestRecipe", TARGET_SEL = "handleVolumeIncrease";
 const has = (o, s) => !!o && !!o.respondsToSelector_(s);
 const ask = (o, s) => has(o, s) ? o[s]() : null;
@@ -95,24 +95,28 @@ function startGravity() {
   if (!isHomeClear(win, rf)) return;
   const list = ask(rf, "currentIconListView");
   if (!list || ask(list, "isHidden")) return;
+  const wantWidgets = pref("widgets") !== false;
   const entries = [];
   for (const v of list.subviews()) {
     if (ask(v, "isHidden") || v.alpha() < 0.05) continue;
     const f = v.frame();
     if (f[2] < 10 || f[3] < 10) continue;
-    // Leave widgets visible in place: snapshotViewAfterScreenUpdates: misses hosted widget content.
     const ic = ask(v, "icon");
-    if (ic && ask(ic, "isWidgetIcon")) continue;
-    entries.push({ v, f });
+    const isWidget = !!(ic && ask(ic, "isWidgetIcon"));
+    // Widgets are hosted views: snapshotViewAfterScreenUpdates:NO returns blank, so they are
+    // captured with afterScreenUpdates:YES below. The "widgets" pref leaves them in place when off.
+    if (isWidget && !wantWidgets) continue;
+    entries.push({ v, f, isWidget });
   }
   if (!entries.length) return;
 
   const c = cfg(), ov = getOverlay(win), snaps = [], srcIcons = [];
   for (const e of entries) {
     // Snapshot the icon image view so labels below SBIconView.bounds are not clipped mid-glyph.
-    const img = ask(e.v, "_iconImageView") || ask(e.v, "iconImageView");
+    // Widgets have no image view and need a screen-updated snapshot to capture their hosted content.
+    const img = e.isWidget ? null : (ask(e.v, "_iconImageView") || ask(e.v, "iconImageView"));
     const snapSrc = img || e.v;
-    const snap = has(snapSrc, "snapshotViewAfterScreenUpdates:") ? snapSrc.snapshotViewAfterScreenUpdates_(false) : null;
+    const snap = has(snapSrc, "snapshotViewAfterScreenUpdates:") ? snapSrc.snapshotViewAfterScreenUpdates_(!!e.isWidget) : null;
     if (!snap) continue;
     const rect = img ? img.convertRect_toView_(img.bounds(), win) : list.convertRect_toView_(e.f, win);
     snap.setFrame_(rect);
