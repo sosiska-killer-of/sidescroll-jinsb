@@ -33,7 +33,8 @@ the button for 0.4 seconds belongs to the hand that holds the phone: it is ignor
 Small or slow movements do nothing, and a press never scrolls: after one, lift the finger before the next swipe. How far a swipe
 has to go is the "Dead zone" setting (0 to 25 percent of the strip, 8 at first).
 "Speed" and "Glide after a flick" are settings as well.
-On Instagram a press asks the Reel whether it plays, tries Instagram's own tap, and tells the Reel directly if that changed nothing.
+On Instagram a press asks the Reel whether it plays, tries Instagram's own tap or play button, and tells the Reel directly if that
+changed nothing. After a swipe near the end of what is loaded, Instagram's own check for more posts is run.
 The names of Instagram's methods come from [ScrollParty](https://github.com/surajladdagiri/ScrollParty).
 "Turn whole pages instead of scrolling" is in the tweak's settings in jinsb.
 

@@ -32,7 +32,8 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
   const controller = (kind, v, more = {}) => object(kind, { view: () => v, presentedViewController: () => null, childViewControllers: () => [], isViewLoaded: () => true, ...more });
   const root = view(["UIView"], [0, 0, 400, 800]), second = view(["UIView"], [0, 0, 400, 800]);
   w.window = view(["UIWindow", "UIView"], [0, 0, 400, 800], { rootViewController: () => w.top, hitTest_withEvent_: () => w.hit, convertPoint_toView_: p => p, safeAreaInsets: () => [60, 0, 34, 0], windowLevel: () => 0 });
-  w.list = view(["UICollectionView", "UIScrollView", "UIView"], [0, 0, 400, 800], { contentOffset: () => S.offset, contentSize: () => S.size, adjustedContentInset: () => [0, 0, 0, 0], isScrollEnabled: () => true, isUserInteractionEnabled: () => true, isPagingEnabled: () => S.paging, decelerationRate: () => 0.998, isTracking: () => !!w.touching, visibleCells: () => cell ? [w.cell] : [], delegate: () => w.delegate, setContentOffset_animated_: (o, a) => { S.offset = o; w.offsets.push([...o, a]); } });
+  const feed = object(["IGSundialFeedViewController"], { nextResponder: () => null, performTailLoadIfNecessary: () => w.tail?.() });
+  w.list = view(["UICollectionView", "UIScrollView", "UIView"], [0, 0, 400, 800], { contentOffset: () => S.offset, contentSize: () => S.size, adjustedContentInset: () => [0, 0, 0, 0], isScrollEnabled: () => true, isUserInteractionEnabled: () => true, isPagingEnabled: () => S.paging, decelerationRate: () => 0.998, isTracking: () => !!w.touching, visibleCells: () => cell ? [w.cell] : [], nextResponder: () => feed, delegate: () => w.delegate, setContentOffset_animated_: (o, a) => { S.offset = o; w.offsets.push([...o, a]); } });
   w.cell = view(["UICollectionViewCell", "UIView"], [0, 0, 400, cell || 100]); parts.get(w.cell).parent = w.list;
   parts.get(w.cell).gestures = gestures.map(({ name = "UITapGestureRecognizer", taps, allow = true, enabled = true }) => { let state = 0; const g = object([name, ...(name === "UILongPressGestureRecognizer" ? [] : ["UITapGestureRecognizer"])], { isEnabled: () => enabled, numberOfTapsRequired: () => taps, numberOfTouchesRequired: () => 1, view: () => w.cell, state: () => state, delegate: () => object(["GD"], { gestureRecognizerShouldBegin_: () => allow }), setValue_forKey_: (v, k) => { assert.equal(k, "_state"); state = v; }, locationInView_: v => w.hooks["UITapGestureRecognizer locationInView:"]?.(g, () => [0, 0], v) ?? [0, 0],
     valueForKey_: k => { assert.equal(k, "_targets"); return [object(["UIGestureRecognizerTarget"], { _sendActionWithGestureRecognizer_: x => { w.onTap?.(); w.calls.push(`tap ${taps} state ${x.state()} at ${x.locationInView_(w.cell)}`); } })]; } }); return g; });
@@ -46,7 +47,7 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
   // iOS
   define("UIApplication", { sharedApplication: () => application });
   define("NSBundle", { bundleWithPath_: () => object(["NSBundle"], { load: () => true }), mainBundle: () => object(["NSBundle"], { bundleIdentifier: () => bundle, objectForInfoDictionaryKey_: () => plist }) });
-  for (const n of ["UIWindowScene", "UINavigationController", "UITabBarController", "UIPageViewController", "UIScrollView", "_UIPhysicalButtonInteraction", "UICollectionViewCell", "UITableViewCell", "UITapGestureRecognizer", "UIControl", ...(bundle === "com.burbn.instagram" ? ["IGSundialViewerVideoCell"] : [])]) define(n);
+  for (const n of ["UIWindowScene", "UINavigationController", "UITabBarController", "UIPageViewController", "UIScrollView", "_UIPhysicalButtonInteraction", "UICollectionViewCell", "UITableViewCell", "UITapGestureRecognizer", "UIControl", ...(bundle === "com.burbn.instagram" ? ["IGSundialViewerVideoCell", "IGSundialPlaybackToggle.IGSundialPlaybackToggleView"] : [])]) define(n);
   define("NSRunLoop", { mainRunLoop: () => object(["NSRunLoop"]) });
   define("CADisplayLink", { displayLinkWithTarget_selector_: (o, sel) => { let stop = null; return object(["CADisplayLink"], { addToRunLoop_forMode_: () => { stop = timer(1 / 60, () => made.SideScrollListener[sel][1](null, null, null), true); }, invalidate: () => stop(), setPreferredFrameRateRange_() {} }); } });
   define("NSUserDefaults", { standardUserDefaults: () => object(["NSUserDefaults"], { doubleForKey_: k => w.defaults[k] || 0, boolForKey_: k => !!w.defaults[k], stringForKey_: k => w.defaults[k] || null, setBool_forKey_: (v, k) => { w.defaults[k] = v; }, setDouble_forKey_: (v, k) => { w.defaults[k] = v; }, setObject_forKey_: (v, k) => { w.defaults[k] = v; } }) });
@@ -83,7 +84,7 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
     m: (p, sel) => sel === "alloc" ? p : (w.capture = object(["AVCaptureEventInteraction"], { view: () => w.owner }), raw(w.capture)) };
   const tweak = { active: true, onSwitch: [] };
   const timer = (s, fn, repeat) => { const t = { at: w.now + s, s, fn, repeat }; w.timers.push(t); return () => { w.timers = w.timers.filter(x => x !== t); }; };
-  const api = { cls, pref: k => prefs[k] ?? null, onPrefs() {}, hook: (c, sel, fn) => { w.hooks[c + " " + sel] = fn; return true; }, log: (...a) => w.logs.push(a.join(" ")), after: (s, fn) => { timer(s, fn, false); }, every: (s, fn) => timer(s, fn, true), onSwitch: fn => tweak.onSwitch.push(fn), always: (...a) => { w.calls.push("always " + a.join(" ")); return () => {}; }, views: n => n === "UIScrollView" && !pages ? [w.list] : w.reel && n === "IGSundialViewerVideoCell" ? [w.reel] : [], callback: fn => ({ fn }), device: {},
+  const api = { cls, pref: k => prefs[k] ?? null, onPrefs() {}, hook: (c, sel, fn) => { w.hooks[c + " " + sel] = fn; return true; }, log: (...a) => w.logs.push(a.join(" ")), after: (s, fn) => { timer(s, fn, false); }, every: (s, fn) => timer(s, fn, true), onSwitch: fn => tweak.onSwitch.push(fn), always: (...a) => { w.calls.push("always " + a.join(" ")); return () => {}; }, views: n => n === "UIScrollView" && !pages ? [w.list] : w.reel && n === "IGSundialViewerVideoCell" ? [w.reel] : w.popup && /PlaybackToggleView$/.test(n) ? [w.popup] : [], callback: fn => ({ fn }), device: {},
     newClass: (name, above, methods) => { made[name] = methods; return define(name, { alloc: () => object(["Raw"], { init: () => object([name, above]), initWithFrame_: f => view([name, above], f) }) }); } };
   if (!engine) { delete api.newClass; delete api.callback; } else known.set("__jinsb", { tools });
   const date = { now: () => w.now * 1000 };
@@ -263,6 +264,21 @@ test("Instagram: a Reel is asked whether it plays, and told if the tap did nothi
   assert.deepEqual(go([{ taps: 1 }], true), [[false, true, false], []]);
   assert.deepEqual(go([{ taps: 1 }], false), [[false, true, false], ["pause 7", "play 1", "pause 7"]]);
   assert.deepEqual(go([], false), [[false, true, false], ["pause 7", "play 1", "pause 7"]]);
+});
+test("Instagram: playing again takes the popup away", () => {
+  const go = kind => {
+    const w = ready({ bundle: "com.burbn.instagram", cell: 800, gestures: [] }); w.playing = false;
+    w.reel = w.cover(["IGSundialViewerVideoCell", "UICollectionViewCell", "UIView"], [0, 0, 400, 800], { isPlaying: () => w.playing, playWithReason_: n => { w.calls.push("play " + n); w.playing = true; }, pauseWithReason_: () => { w.playing = false; } });
+    const gone = () => { w.popup = null; };
+    w.popup = w.cover(["IGSundialPlaybackToggleView", "UIView"], [100, 300, 200, 200], { ...(kind !== "no button" && { didTapPrimaryButton: () => { w.calls.push("button"); if (kind === "works") { w.playing = true; gone(); } if (kind === "only plays") w.playing = true; } }), delegate: () => null, setShown_completion_: on => { w.calls.push("shown " + on); if (!on) gone(); } });
+    w.click(); w.pass(1.5); return [w.playing, w.popup === null, w.calls.filter(c => /^(button|play |shown)/.test(c))];
+  };
+  assert.deepEqual(go("works"), [true, true, ["button"]]); assert.deepEqual(go("only plays"), [true, true, ["button", "shown false"]]);
+  assert.deepEqual(go("does nothing"), [true, true, ["button", "play 1", "shown false"]]); assert.deepEqual(go("no button"), [true, true, ["play 1", "shown false"]]);
+});
+test("Instagram: more is asked for near the end, so the swipes do not run out", () => {
+  const go = bundle => { const w = ready({ bundle, scroll: { paging: true, size: [400, 800 * 5] } }); w.more = 0; w.tail = () => { w.more++; if (w.S.size[1] - w.S.offset[1] < 800 * 5) w.S.size = [400, w.S.size[1] + 800 * 5]; }; for (let i = 0; i < 20; i++) { w.flick(0.05, -0.1); w.pass(0.8); } return [Math.round(w.S.offset[1] / 800), w.more]; };
+  assert.deepEqual(go("test.app"), [4, 0]); const [videos, asked] = go("com.burbn.instagram"); assert.equal(videos, 20); assert.ok(asked > 2 && asked < 21, String(asked));
 });
 test("a page-curl reader turns without a scroll view", () => { const w = ready({ pages: true }); w.stroke(0.3, 0); w.stroke(0.3, 0); assert.deepEqual(w.calls.filter(c => /page |turned/.test(c)), ["page 1 0", "turned", "page 2 0", "turned"]); });
 test("follows the top view controller", () => { const w = ready(), was = w.owner; w.top = w.second; w.pass(1); assert.ok(w.running && w.hidOn && w.owner === was); assert.equal(w.logs.filter(l => l === "running").length, 2); });

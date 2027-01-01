@@ -553,6 +553,7 @@ function sideScroll(engine) {
       const chosen = target.read();
       if (!held.plain && chosen.every(Number.isFinite) && Math.abs(chosen[0] - wish[0]) + Math.abs(chosen[1] - wish[1]) > 1) { offset = clamped(measure(view), vertical, chosen, 0); snaps = true; }
     });
+    if (vertical && way > 0 && Math.abs(wish[1] - at) < 1) { log("at the end of what is loaded"); safely("more", () => loadMore(view)); }
     const end = offset[vertical ? 1 : 0], left = end - at, goes = snaps || Math.abs(left) > 0.5;       // (a video that is there already is told, too: that starts it)
     if (told++ < 30) log("swipe: " + nameOf(view) + (page ? " page " + Math.round(page) : "") + ", " + Math.round(start) + " -> " + Math.round(at) + " -> " + Math.round(end) + ", speed " + speed.toFixed(2) + ", gaps " + gaps + (undo ? ", taken back by a press" : ""));
     tell(delegate, "scrollViewDidEndDragging:willDecelerate:", view, goes);
@@ -569,7 +570,24 @@ function sideScroll(engine) {
     glide = { view, vertical, to, total: -x, done: 0, since: seconds(), spring: true, at: ms => (x + c * ms) * Math.exp(-w * ms) - x, over: (done, ms) => Math.abs(-x - done) < 0.5 || ms > 1500 };
     tick(true);
   }
-  const endDeceleration = view => { if (view.window()) tell(view.delegate(), "scrollViewDidEndDecelerating:", view); };
+  const endDeceleration = view => { if (!view.window()) return; tell(view.delegate(), "scrollViewDidEndDecelerating:", view); safely("more", () => loadMore(view)); };
+  // Instagram fetches the next posts when it is told how a finger leaves the page, and that does not always reach it from here:
+  // after a few Reels there was no next one until a real swipe. So its own check is run near the end of what is loaded.
+  let moreTold = 0, moreAt = 0, moreSize = 0;
+  function loadMore(view) {
+    if (!INSTAGRAM) return;
+    const m = measure(view), left = m.height + m.bottom - m.h - m.y;
+    if (m.height < m.h * 0.5 || left > m.h * 4 || (m.height === moreSize && seconds() - moreAt < 0.5)) return;
+    moreAt = seconds(); moreSize = m.height;
+    const done = [];
+    for (let r = view, n = 0; r && n < 40; r = r.nextResponder(), n++) {
+      const announcer = responds(r, "scrollViewAnnouncer") ? r.scrollViewAnnouncer() : null;
+      if (responds(announcer, "checkLoadDistancesOfScrollView:") && safely("more", () => { announcer.checkLoadDistancesOfScrollView_(view); return true; })) done.push("announcer");
+      for (const name of ["performTailLoadIfNecessary", "_fetchNextPageIfNearBottom"]) if (responds(r, name) && safely("more", () => { r.call(name); return true; })) done.push(name);
+      if (done.length) break;
+    }
+    if (moreTold++ < 20) log("more: " + (left / m.h).toFixed(1) + " screens left, asked " + (done.join(", ") || "nobody"));
+  }
   function frame() {
     const now = seconds();
     if (dragging) return dragFrame(now);
@@ -671,9 +689,25 @@ function sideScroll(engine) {
     for (const name of REELS) for (const v of cls(name) ? views(name) : []) { const size = same(v.window(), window) ? visibleArea(v, window) : 0; if (size > most && isVisible(v)) { best = v; most = size; } }
     return best && ["isPlaying", "playWithReason:", "pauseWithReason:"].every(sel => responds(best, sel)) ? best : null;
   }
+  // What Instagram shows over a paused Reel: a play button and a mute button. Its own play button plays and takes it away.
+  const TOGGLES = ["IGSundialPlaybackToggle.IGSundialPlaybackToggleView", "_TtC23IGSundialPlaybackToggle27IGSundialPlaybackToggleView"];
+  function popup() {
+    for (const name of TOGGLES) { if (!cls(name)) continue; for (const v of views(name)) if (same(v.window(), window) && visibleArea(v, window) > 0 && isVisible(v)) return v; return null; }
+    return null;
+  }
+  function closePopup(cell, mine) {              // it is still there although the Reel plays
+    if (mine !== reelTurn || !cell.window() || !cell.isPlaying()) return;
+    const over = popup(), owner = over && responds(over, "delegate") ? over.delegate() : null;
+    if (!over) return;
+    if (responds(owner, "setToggleViewVisible:shouldAnimate:")) owner.setToggleViewVisible_shouldAnimate_(false, true);
+    else if (responds(over, "setShown:completion:")) over.call("setShown:completion:", false, null);
+    log("reel: the play button was still there");
+  }
   let reelTurn = 0;
   function pauseReel(cell) {
-    const was = !!cell.isPlaying(), chain = underMiddle(), mine = ++reelTurn, tapped = tapMiddle(1, chain);
+    const was = !!cell.isPlaying(), mine = ++reelTurn, over = was ? null : safely("popup", popup);
+    const pressed = !!over && responds(over, "didTapPrimaryButton") && safely("popup", () => { over.didTapPrimaryButton(); log("reel: play button"); return true; }), tapped = pressed || tapMiddle(1, underMiddle());
+    if (!was) after(0.7, () => safely("popup", () => closePopup(cell, mine)));
     const check = () => {
       if (mine !== reelTurn || !cell.window() || !!cell.isPlaying() !== was) return;
       if (was) cell.pauseWithReason_(7); else cell.playWithReason_(1);
