@@ -28,6 +28,8 @@ Injection lasts until the app is closed.
 
 Like and pause send the app's own tap gesture for the middle of the screen, so they do what a tap there does in that app.
 Press only works when one video fills the screen, because elsewhere a tap could open a post.
+Only one finger counts: with a finger on the screen, or a second one on the button, nothing happens. A finger that rests on
+the button for 0.4 seconds belongs to the hand that holds the phone: it is ignored until it is lifted (a setting).
 Small or slow movements do nothing, and a press never scrolls: after one, lift the finger before the next swipe. How far a swipe
 has to go is the "Dead zone" setting (0 to 25 percent of the strip, 8 at first).
 "Speed" and "Glide after a flick" are settings as well.

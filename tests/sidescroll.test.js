@@ -41,7 +41,7 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
   if (pages) { const page = n => controller(["UIViewController"], root, { n: () => n }); let at = page(0);
     w.source = object(["Source"], { pageViewController_viewControllerAfterViewController_: (p, c) => page(c.n() + 1), pageViewController_viewControllerBeforeViewController_: () => null });
     w.top = controller(["UIPageViewController", "UIViewController"], root, { dataSource: () => w.source, delegate: () => object(["D"], { pageViewController_didFinishAnimating_previousViewControllers_transitionCompleted_: () => w.calls.push("turned") }), viewControllers: () => [at], childViewControllers: () => [at], setViewControllers_direction_animated_completion_: (l, d, a, done) => { at = l[0]; w.calls.push("page " + at.n() + " " + d); done.fn(); } }); }
-  const application = object(["UIApplication"], { applicationState: () => w.appState ?? 0, connectedScenes: () => set([object(["UIWindowScene"], { activationState: () => 0, keyWindow: () => w.window, windows: () => [w.window] })]) });
+  const application = object(["UIApplication"], { applicationState: () => w.appState ?? 0, _touchesEvent: () => object(["UITouchesEvent"], { allTouches: () => w.onScreen ? set([object(["UITouch"], { phase: () => w.onScreen - 1 })]) : set([]) }), connectedScenes: () => set([object(["UIWindowScene"], { activationState: () => 0, keyWindow: () => w.window, windows: () => [w.window] })]) });
 
   // iOS
   define("UIApplication", { sharedApplication: () => application });
@@ -93,7 +93,7 @@ function world({ access = 3, plist = "text", engine = true, saved = {}, scroll =
 
   w.pass = s => { const end = w.now + s; for (let n = 0; n < 1000; n++) { const t = tweak.active && w.timers.filter(t => t.at <= end + 1e-9).sort((a, b) => a.at - b.at)[0]; if (!t) break; w.now = Math.max(w.now, t.at); if (t.repeat) t.at += t.s; else w.timers = w.timers.filter(x => x !== t); t.fn(); } w.now = end; };
   w.hid = (y, phase = "Changed", touch = 1) => { w.description = `EventType: TouchSensitiveButton\nPhase:   ${phase}\nNormalizedPositionX: nan\nNormalizedPositionY: ${y}\nTouch: ${touch}\nChildEvents:\n  Phase: Ended\n  Touch: 0`; made.SideScrollListener["sideScrollService:event:"][1](null, null, 0, 1234); };
-  w.stroke = (from, to, rest = 0.2) => { w.hid(from, "Began"); w.hid(to); w.pass(rest); w.hid("nan", "Changed", 0); w.pass(0.06); };      // the finger rests before it is lifted
+  w.stroke = (from, to, rest = 0.2) => { w.hid(from, "Began"); for (let i = 1; i <= 8; i++) { w.pass(0.004); w.hid(from + (to - from) * i / 8); } w.pass(rest); w.hid("nan", "Changed", 0); w.pass(0.06); };      // the finger rests before it is lifted
   w.flick = (from, to) => { w.hid(from, "Began"); for (let i = 1; i <= 5; i++) { w.pass(0.016); w.hid(from + (to - from) * i / 5); } w.hid("nan", "Changed", 0); w.pass(0.06); };
   w.tap = () => { w.hid("0.1", "Began", 0); w.hid(0.1); w.pass(0.05); w.hid("nan", "Changed", 0); w.pass(0.06); };
   w.down = () => w.pressBlock(object(["AVCaptureEvent"], { phase: () => 0 })); w.up = () => w.pressBlock(object(["AVCaptureEvent"], { phase: () => 1 }));
@@ -152,7 +152,7 @@ test("a feed that chooses its own target", () => {
   const w = ready({ delegate: w => ({ scrollViewWillEndDragging_withVelocity_targetContentOffset_: (v, speed, at) => { w.speed = speed; w.memory[at] = [0, 777]; }, scrollViewDidEndDecelerating_: () => w.calls.push("settled") }) });
   w.flick(0.1, -0.1); w.pass(1); near(w.S.offset[1], 777); assert.ok(w.speed[1] > 0.5 && w.speed[1] <= 4); assert.ok(w.calls.includes("settled"));
 });
-test("whole pages, by the setting", () => { const w = ready({ prefs: { pages: true } }); w.hid(0, "Began"); w.hid(-0.25); w.hid("nan"); w.pass(0.01); w.hid(-0.5); w.hid(-0.1); w.pass(1); near(w.S.offset[1], 720); });
+test("whole pages, by the setting", () => { const w = ready({ prefs: { pages: true } }); w.hid(0, "Began"); w.hid(-0.25); w.hid("nan"); w.pass(0.01); w.hid(-0.5); w.hid(-0.3); w.pass(1); near(w.S.offset[1], 720); });
 test("double tap and double press like once, where the finger would be", () => {
   const w = ready({ cell: 800, gestures: [{ taps: 1 }, { name: "UITextTapRecognizer", taps: 2 }, { taps: 2, allow: false }, { name: "AppTap", taps: 2 }] }), taps = () => w.calls.filter(c => /^tap/.test(c));
   w.tap(); w.pass(0.1); w.tap(); assert.deepEqual(taps(), ["tap 2 state 3 at 200,400"]); w.pass(1); assert.equal(taps().length, 1); assert.equal(w.offsets.length, 0); assert.ok(w.logs.includes("like: AppTap on UICollectionViewCell"), w.logs.join("\n"));
@@ -201,9 +201,33 @@ test("a swipe gets through and starts without a jump", () => {
   w.pass(0.2); near(w.S.offset[1], 1000 + 0.22 * 1.6 * 800); assert.ok(w.offsets[0][1] - 1000 < 40, String(w.offsets[0][1]));
 });
 test("a finger that rests in the middle of a swipe does not wobble, and goes on with a shorter one", () => {
-  const w = real(); w.hid(0.4, "Began"); for (let i = 1; i <= 6; i++) { w.pass(0.016); w.hid(0.4 - 0.03 * i); }
+  const w = real({ prefs: { fresh: false } }); w.hid(0.4, "Began"); for (let i = 1; i <= 6; i++) { w.pass(0.016); w.hid(0.4 - 0.03 * i); }
   w.pass(0.4); const n = w.offsets.length; for (let i = 0; i < 50; i++) { w.pass(0.02); w.hid(0.22 + 0.01 * Math.sin(i / 2)); } assert.equal(w.offsets.length, n);
   for (let i = 1; i <= 4; i++) { w.pass(0.016); w.hid(0.22 - 0.03 * i); } assert.ok(w.offsets.length > n);
+});
+const swipe = (w, from = 0.3, len = 0.4) => { w.hid(from, "Began"); for (let i = 1; i <= 10; i++) { w.pass(0.012); w.hid(from - len * i / 10); } };
+test("a finger that rests on the strip is ignored until it is lifted", () => {
+  const w = real(); w.hid(0.3, "Began"); w.pass(0.6); for (let i = 1; i <= 10; i++) { w.pass(0.012); w.hid(0.3 - 0.05 * i); } w.pass(1); still(w); assert.ok(w.logs.some(l => /resting finger/.test(l)));
+  w.hid("nan", "Changed", 0); w.pass(0.1); swipe(w); assert.ok(w.offsets.length > 0);
+  w.pass(0.6); const at = w.S.offset[1]; assert.ok(at > 1300); w.hid(-0.12); w.hid(0.1); w.pass(1); near(w.S.offset[1], at);                       // what was scrolled stays
+});
+test("nothing happens with a finger on the screen", () => {
+  for (const scroll of [{ offset: [0, 800] }, { offset: [0, 800], paging: true }]) for (const phase of [1, 2, 3]) {
+    const w = real({ scroll, cell: 800, gestures: [{ taps: 1 }, { taps: 2 }] }); w.onScreen = phase; swipe(w); w.hid("nan", "Changed", 0); w.pass(1); still(w); w.click(); w.pass(0.5); w.tap(); w.tap(); w.pass(0.5); assert.ok(!w.calls.some(c => /^tap/.test(c)));
+    w.onScreen = 4; swipe(w); w.hid("nan", "Changed", 0); w.pass(1); assert.ok(w.S.offset[1] > 1000); w.click(); w.pass(0.5); assert.ok(w.calls.some(c => /^tap 1/.test(c)));      // 4: that finger has ended
+  }
+  const w = real({ scroll: { offset: [0, 800], paging: true } }); swipe(w); w.onScreen = 3; w.pass(0.06); w.hid(-0.12); w.pass(1); near(w.S.offset[1], 800);          // it came right after the swipe began
+});
+test("a second finger on the strip: the place jumps, or another touch begins", () => {
+  let w = real(); w.hid(0.3, "Began"); w.pass(0.012); w.hid(-0.3); for (let i = 1; i <= 8; i++) { w.pass(0.012); w.hid(-0.3 + 0.05 * i); } w.pass(1); still(w);
+  w = real(); w.hid(0.3, "Began"); w.pass(0.012); w.hid(0.29); w.hid(-0.2, "Began"); for (let i = 1; i <= 8; i++) { w.pass(0.012); w.hid(-0.2 + 0.05 * i); } w.pass(1); still(w);
+  w.hid("nan", "Changed", 0); w.pass(0.1); swipe(w); assert.ok(w.offsets.length > 0);
+});
+test("whole pages: a swipe just past the dead zone turns one page, in lists and video feeds", () => {
+  for (const zone of [8, 18, 25]) { const w = real({ prefs: { pages: true, deadZone: zone } }); swipe(w, 0.3, zone / 100 + 0.07); w.hid("nan", "Changed", 0); w.pass(1); near(w.S.offset[1], 1720); swipe(w, -0.2, -(zone / 100 + 0.07)); w.hid("nan", "Changed", 0); w.pass(1); near(w.S.offset[1], 1000); }
+  let w = real({ prefs: { pages: true }, scroll: { offset: [0, 800], paging: true } }); swipe(w); w.pass(1); near(w.S.offset[1], 1600);
+  for (const act of [() => { throw new Error("app"); }, (w, at) => { w.memory[at] = [0, 1000]; }]) { w = real({ prefs: { pages: true }, delegate: w => ({ scrollViewWillEndDragging_withVelocity_targetContentOffset_: (v, s, at) => act(w, at) }) }); swipe(w); w.pass(1); near(w.S.offset[1], 1720); }       // an app that fails, or wants to stay
+  w = real({ prefs: { pages: true } }); swipe(w); w.hid("nan", "Changed", 0); w.pass(0.07); swipe(w); w.pass(1); near(w.S.offset[1], 2440);      // two quick ones
 });
 test("pressing does not scroll: not before, not while, not after", () => {
   let w = real(); w.hid(0.1, "Began"); w.pass(0.02); w.hid(0.05); w.click(0.05); w.hid(0.05); for (let i = 1; i <= 8; i++) { w.pass(0.016); w.hid(0.05 - 0.04 * i); } w.hid("nan", "Changed", 0); w.pass(1); still(w);
