@@ -3,8 +3,8 @@
 const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), path = require("node:path");
 const SOURCE = fs.readFileSync(path.join(__dirname, "..", "pinshot.js"), "utf8");
 
-function world({ prefs = {}, captures = ["_UICreateScreenUIImage"], turned = 1, size = [400, 800], missing = [], tools = true, ocrText = null, ocrFails = false } = {}) {
-  const w = { prefs: { buttons: true, trigger: false, ...prefs }, logs: [], timers: [], now: 1e6, windows: [], board: [], saved: [], ordinary: 0, drawn: [], locked: false, lit: true, released: 0, shared: [], turned, ocrText, ocrFails };
+function world({ prefs = {}, captures = ["_UICreateScreenUIImage"], turned = 1, size = [400, 800], missing = [], tools = true, ocrText = null, ocrFails = false, visionAfterDlopen = false } = {}) {
+  const w = { prefs: { buttons: true, trigger: false, ...prefs }, logs: [], timers: [], now: 1e6, windows: [], board: [], saved: [], ordinary: 0, drawn: [], locked: false, lit: true, released: 0, shared: [], turned, ocrText, ocrFails, visionAfterDlopen };
   const pointers = new Map(); let next = 0x1000n;
   // Objects answer to known selectors only, with the right number of arguments, as the engine does.
   function object(kind, methods = {}) {
@@ -45,11 +45,12 @@ function world({ prefs = {}, captures = ["_UICreateScreenUIImage"], turned = 1, 
   define("CAShapeLayer", { layer: () => { const d = {}; const l = object("CAShapeLayer", { ...prop(d, ["FillColor", "StrokeColor", "LineWidth", "LineCap", "LineJoin", "Path"]), removeFromSuperlayer: () => { w.layers.delete(l); } }); return l; } });
   define("UIScreen", { mainScreen: () => object("UIScreen", { fixedCoordinateSpace: () => object("Space", { bounds: () => [0, 0, 400, 800] }) }) });
   define("UIPasteboard", { generalPasteboard: () => object("UIPasteboard", { setImage_: i => { w.board.push(i); }, setString_: s => { w.boardText = s; } }) });
-  if (!missing.includes("vision")) {
+  w.defineVision = () => {
     define("VNImageRequestHandler", { alloc: () => object("Raw", { initWithCGImage_options_: (cg, opts) => { assert.equal(cg, 7); return object("VNImageRequestHandler", { performRequests_error_: (reqs, err) => { assert.equal(reqs.length, 1); w.ranOCR = true; return !w.ocrFails; } }); } }) });
     define("VNRecognizeTextRequest", { alloc: () => object("Raw", { init: () => object("VNRecognizeTextRequest", { setRecognitionLevel_() {}, setUsesLanguageCorrection_() {},
       results: () => (w.ocrText || []).map(line => object("VNObs", { topCandidates_: n => { assert.equal(n, 1); return object("NSArray", { count: () => 1, firstObject: () => object("VNText", { string: () => line }) }); } })) }) }) });
-  }
+  };
+  if (!missing.includes("vision")) w.defineVision();
   define("SBLockScreenManager", { sharedInstance: () => object("L", { isUILocked: () => w.locked }) }); define("SBBacklightController", { sharedInstanceForMainDisplay: () => object("B", { screenIsOn: () => w.lit }) });
   maker("UIViewController", { init: () => { const v = view("UIView", [0, 0, 400, 800]); return object("UIViewController", { view: () => v, presentViewController_animated_completion_: c => { w.sheet = c; }, presentedViewController: () => w.sheet }); } });
   maker("UIActivityViewController", { initWithActivityItems_applicationActivities_: items => { if (missing.includes("share")) throw new Error("no"); w.shared.push(...items); return object("UIActivityViewController", { popoverPresentationController: () => null }); } });
@@ -58,7 +59,9 @@ function world({ prefs = {}, captures = ["_UICreateScreenUIImage"], turned = 1, 
 
   const pointer = o => self_.get(o);
   const T = { SEL: s => s, wrap: v => v, unwrap: v => v, keep: v => ({ p: pointer(v) }), nativeAt: p => pointers.get(p),
+    mem: s => { const p = next; next += 16n; pointers.set(p, "cstr:" + s); return p; },
     C: (name, ...a) => { assert.ok(a.length && a[0], "a first argument of 0 is not possible"); if (name === "objc_release") { w.released++; return 0n; } if (name === "UIImageWriteToSavedPhotosAlbum") { const [i, t, s] = a; w.saved.push(pointers.get(i)); const to = pointers.get(t); assert.ok(to.respondsToSelector_(s)); to.pinShotSaved_error_info_(pointers.get(i), w.denied ? object("NSError", { localizedDescription: () => "denied" }) : null, 0); return 0n; }
+      if (name === "dlopen") { w.dlopened = String(pointers.get(a[0])).replace(/^cstr:/, ""); if (w.visionAfterDlopen) w.defineVision(); return 1n; }
       if (!captures.includes(name)) throw new Error("no function " + name); return pointer(image(size, 3)); } };
   const timer = (s, fn, again) => { s = Math.max(s, 0.02); const t = { at: w.now + s * 1000, s, fn, again }; w.timers.push(t); return () => { w.timers = w.timers.filter(x => x !== t); }; };
   const api = { __jinsb: tools ? { tools: T } : undefined, cls: n => classes[n] || null, log: (...a) => w.logs.push(a.join(" ")), pref: k => k in w.prefs ? w.prefs[k] : null, after: (s, fn) => { timer(s, fn, false); }, every: (s, fn) => timer(s, fn, true),
@@ -149,4 +152,10 @@ test("Text: none found, failed, and Vision unavailable", () => {
 test("Text from a pinned shot's menu", () => {
   const w = world({ ocrText: ["pinned text"] }); w.open(); w.tap(w.editor(), "Pin"); const p = w.pins()[0];
   w.gesture(p, "UITapGestureRecognizer").fire({ state: 3 }); w.tap(w.menu(), "Text"); assert.equal(w.boardText, "pinned text"); assert.equal(w.menu(), undefined); assert.deepEqual(w.errors(), []);
+});
+test("Vision is loaded on demand: absent until dlopen, then OCR works", () => {
+  const w = world({ missing: ["vision"], visionAfterDlopen: true, ocrText: ["loaded now"] });
+  w.open(); w.tap(w.editor(), "Text");
+  assert.equal(w.dlopened, "/System/Library/Frameworks/Vision.framework/Vision");
+  assert.equal(w.boardText, "loaded now"); assert.equal(w.toast(), "Copied text"); assert.deepEqual(w.errors(), []);
 });

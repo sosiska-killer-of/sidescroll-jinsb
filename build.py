@@ -46,7 +46,7 @@ ANICLOCK_PREFS = [
 ]
 
 
-PINSHOT_VERSION = "0.2.0"
+PINSHOT_VERSION = "0.2.1"
 PINSHOT_PREFS = [
     {"key": "buttons", "title": "Screenshot buttons open PinShot", "kind": "switch", "default": True},
     {"key": "trigger", "title": "Open PinShot (flip it, or let a shortcut do that)", "kind": "switch", "default": False},
