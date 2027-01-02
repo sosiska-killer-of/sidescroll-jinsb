@@ -1,1 +1,1 @@
-const mm = cls("SBMediaController").sharedInstance(), bb = cls("SBBacklightController").sharedInstanceForMainDisplay(); "playing " + mm.isPlaying() + " pid " + mm.nowPlayingProcessPID() + " lit " + bb.screenIsOn() + "\n" + Object.keys(mm._nowPlayingInfo() || {}).join(" ") + "\n" + wins(17);
+const mm = cls("SBMediaController").sharedInstance(); "playing " + mm.isPlaying() + " lit " + backlight().screenIsOn() + " locked " + cls("SBLockScreenManager").sharedInstance().isUILocked() + "\n" + wins(30);

@@ -1,1 +1,1 @@
-String(wc) + " art " + String(wc.artworkImage()) + "\n" + seen.length;
+cls("SBControlCenterController").sharedInstance().presentAnimated_(true); "cc";
