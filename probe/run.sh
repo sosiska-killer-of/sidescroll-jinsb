@@ -13,4 +13,4 @@ shot() { xcrun simctl io "$ID" screenshot "out/$1.png" >/dev/null 2>&1; sips -Z 
 xcrun simctl launch "$ID" test.player; sleep 5; shot 00-app
 for f in probe/steps/*.js; do js "$f"; sleep 3; shot "$(basename "$f" .js)"; done
 cp /tmp/mits/log.txt out/; xcrun simctl spawn "$ID" log show --last 3m --predicate 'process == "Player"' 2>/dev/null | grep -E "category|active|play " | tail -5 > out/player.log; ls out
-cp /tmp/mits/crash.txt out/ 2>/dev/null; true
+cp /tmp/mits/crash.txt /tmp/mits/stuck.txt out/ 2>/dev/null; true

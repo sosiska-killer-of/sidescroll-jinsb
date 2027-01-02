@@ -7,12 +7,13 @@
 #include <execinfo.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <pthread.h>
 #define DIR @"/tmp/mits/"
 static char last[64][96]; static int lastAt;
 static void died(int sig) { int f = open("/tmp/mits/crash.txt", O_CREAT | O_WRONLY | O_APPEND, 0644); dprintf(f, "signal %d\n", sig); void *b[80]; backtrace_symbols_fd(b, backtrace(b, 80), f); for (int i = 0; i < 64; i++) dprintf(f, "%s\n", last[(lastAt + i) % 64]); close(f); signal(sig, SIG_DFL); raise(sig); }
 static void threw(NSException *e) { int f = open("/tmp/mits/crash.txt", O_CREAT | O_WRONLY | O_APPEND, 0644); dprintf(f, "exception %s\n%s\n", e.description.UTF8String, [e.callStackSymbols componentsJoinedByString:@"\n"].UTF8String); close(f); }
 static JSContext *js; static NSMutableDictionary<NSNumber *, id> *objects; static NSMapTable *ids; static NSMutableDictionary<NSString *, JSValue *> *hooks; static long next = 1;
-static void say(NSString *s) { NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:DIR @"log.txt"]; if (!h) { [@"" writeToFile:DIR @"log.txt" atomically:NO encoding:4 error:nil]; h = [NSFileHandle fileHandleForWritingAtPath:DIR @"log.txt"]; } [h seekToEndOfFile]; [h writeData:[[s stringByAppendingString:@"\n"] dataUsingEncoding:4]]; [h closeFile]; }
+static void say(NSString *s) { s = [NSString stringWithFormat:@"%.1f %@", fmod(CFAbsoluteTimeGetCurrent(), 1000), s]; NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:DIR @"log.txt"]; if (!h) { [@"" writeToFile:DIR @"log.txt" atomically:NO encoding:4 error:nil]; h = [NSFileHandle fileHandleForWritingAtPath:DIR @"log.txt"]; } [h seekToEndOfFile]; [h writeData:[[s stringByAppendingString:@"\n"] dataUsingEncoding:4]]; [h closeFile]; }
 static id handle(id o) { if (!o) return NSNull.null; NSNumber *n = [ids objectForKey:o]; if (!n) { n = @(next++); [ids setObject:n forKey:o]; objects[n] = o; } return @{ @"__h": n }; }
 static id toJS(id o) { if (!o || o == NSNull.null) return NSNull.null; if ([o isKindOfClass:NSString.class] || [o isKindOfClass:NSNumber.class]) return o;
     if ([o isKindOfClass:NSArray.class]) { NSMutableArray *a = [NSMutableArray array]; for (id x in o) [a addObject:toJS(x)]; return a; }
@@ -56,7 +57,10 @@ globalThis.newClass = (n, s, m) => { for (const k of Object.keys(m)) __method(n,
 globalThis.__jinsb = { tools: { C: (name, ...a) => BigInt(__c(name, a.map(x => typeof x === 'object' && x ? x.__p : String(x)))) } };";
 static id run(NSString *code, NSString *name) { js.exception = nil; JSValue *v = [js evaluateScript:code withSourceURL:[NSURL URLWithString:name]]; if (js.exception) { NSString *e = [NSString stringWithFormat:@"%@: %@ line %@ %@", name, js.exception, js.exception[@"line"], js.exception[@"stack"]]; js.exception = nil; say(e); return e; } return v.toString; }
 static void find(UIView *v, Class c, NSMutableArray *out) { if ([v isKindOfClass:c]) [out addObject:v]; for (UIView *s in v.subviews) find(s, c, out); }
-static void begin(void) { for (int g = 1; g < 32; g++) if (g == SIGSEGV || g == SIGBUS || g == SIGABRT || g == SIGTRAP || g == SIGILL || g == SIGTERM) signal(g, died); NSSetUncaughtExceptionHandler(threw);
+static volatile int alive;
+static void stuck(int sig) { int f = open("/tmp/mits/stuck.txt", O_CREAT | O_WRONLY | O_APPEND, 0644); dprintf(f, "---- main thread is stuck\n"); void *b[80]; backtrace_symbols_fd(b, backtrace(b, 80), f); for (int i = 40; i < 64; i++) dprintf(f, "%s\n", last[(lastAt + i) % 64]); close(f); }
+static void begin(void) { signal(SIGUSR1, stuck); pthread_t me = pthread_self(); dispatch_async(dispatch_get_global_queue(0, 0), ^{ for (int told = 0; told < 4;) { int was = alive; dispatch_async(dispatch_get_main_queue(), ^{ alive++; }); sleep(2); if (was == alive) { pthread_kill(me, SIGUSR1); told++; } } });
+    for (int g = 1; g < 32; g++) if (g == SIGSEGV || g == SIGBUS || g == SIGABRT || g == SIGTRAP || g == SIGILL || g == SIGTERM) signal(g, died); NSSetUncaughtExceptionHandler(threw);
     objects = [NSMutableDictionary dictionary]; ids = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:0]; hooks = [NSMutableDictionary dictionary]; js = [JSContext new]; js.exceptionHandler = ^(JSContext *c, JSValue *e) { c.exception = e; };
     js[@"__log"] = ^(NSString *s) { say(s); }; js[@"__cls"] = ^id(NSString *n) { return handle(NSClassFromString(n)); }; js[@"__send"] = ^id(NSDictionary *o, NSString *s, NSArray *a) { return sendTo(objects[o[@"__h"]], s, a); };
     js[@"__hook"] = ^BOOL(NSString *c, NSString *s, JSValue *fn) { Class k = NSClassFromString(c); BOOL ok = k && install(k, s, fn); if (!ok) say([NSString stringWithFormat:@"hook: %@ %@ does not exist", c, s]); return ok; };
