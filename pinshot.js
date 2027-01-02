@@ -4,7 +4,7 @@
 // Everything is a window of SpringBoard. Windows made here do not turn with the interface: their points are those of the
 // upright display, and so are all points below. The editor covers the whole screen and takes every touch, so each way out hides
 // it first, and whatever fails while it opens ends in an ordinary screenshot.
-const VERSION = "0.2.1", TARGET = "SideScrollPinShotTarget", LEVEL = 1101;
+const VERSION = "0.2.2", TARGET = "SideScrollPinShotTarget", LEVEL = 1101;
 const LINE = 4, CORNER = 30, SMALLEST = 12, COARSE = 14;       // points; COARSE: what one pixel of a blurred part stands for
 const COLOURS = ["systemRedColor", "systemYellowColor", "systemGreenColor", "systemBlueColor", "blackColor", "whiteColor"];
 const IDLE = 300000;                                           // an editor nobody closes ends after this many milliseconds
@@ -104,8 +104,9 @@ function pinShot(T) {
     const handler = Handler.alloc().initWithCGImage_options_(image.CGImage(), {});
     if (!handler.performRequests_error_([req], null)) return null;
     const lines = [];
+    // The bridge returns ObjC arrays as JS arrays, so results() and topCandidates: are plain arrays.
     for (const obs of (req.results() || [])) {
-      const top = obs.respondsToSelector_("topCandidates:") && obs.topCandidates_(1), best = top && Number(top.count()) ? top.firstObject() : null, s = best && best.string();
+      const top = obs.respondsToSelector_("topCandidates:") && obs.topCandidates_(1), best = top && top.length ? top[0] : null, s = best && best.string();
       if (s) lines.push(String(s));
     }
     return lines.join("\n");
