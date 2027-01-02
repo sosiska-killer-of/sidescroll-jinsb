@@ -3,8 +3,8 @@
 const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), path = require("node:path");
 const SOURCE = fs.readFileSync(path.join(__dirname, "..", "pinshot.js"), "utf8");
 
-function world({ prefs = {}, captures = ["_UICreateScreenUIImage"], turned = 1, size = [400, 800], missing = [], tools = true } = {}) {
-  const w = { prefs: { buttons: true, trigger: false, ...prefs }, logs: [], timers: [], now: 1e6, windows: [], board: [], saved: [], ordinary: 0, drawn: [], locked: false, lit: true, released: 0, shared: [], turned };
+function world({ prefs = {}, captures = ["_UICreateScreenUIImage"], turned = 1, size = [400, 800], missing = [], tools = true, ocrText = null, ocrFails = false } = {}) {
+  const w = { prefs: { buttons: true, trigger: false, ...prefs }, logs: [], timers: [], now: 1e6, windows: [], board: [], saved: [], ordinary: 0, drawn: [], locked: false, lit: true, released: 0, shared: [], turned, ocrText, ocrFails };
   const pointers = new Map(); let next = 0x1000n;
   // Objects answer to known selectors only, with the right number of arguments, as the engine does.
   function object(kind, methods = {}) {
@@ -44,7 +44,12 @@ function world({ prefs = {}, captures = ["_UICreateScreenUIImage"], turned = 1, 
   define("UIBezierPath", { bezierPath: () => bezier(), bezierPathWithRoundedRect_cornerRadius_: r => bezier([r]), bezierPathWithRect_: r => bezier([r]) });
   define("CAShapeLayer", { layer: () => { const d = {}; const l = object("CAShapeLayer", { ...prop(d, ["FillColor", "StrokeColor", "LineWidth", "LineCap", "LineJoin", "Path"]), removeFromSuperlayer: () => { w.layers.delete(l); } }); return l; } });
   define("UIScreen", { mainScreen: () => object("UIScreen", { fixedCoordinateSpace: () => object("Space", { bounds: () => [0, 0, 400, 800] }) }) });
-  define("UIPasteboard", { generalPasteboard: () => object("UIPasteboard", { setImage_: i => { w.board.push(i); } }) });
+  define("UIPasteboard", { generalPasteboard: () => object("UIPasteboard", { setImage_: i => { w.board.push(i); }, setString_: s => { w.boardText = s; } }) });
+  if (!missing.includes("vision")) {
+    define("VNImageRequestHandler", { alloc: () => object("Raw", { initWithCGImage_options_: (cg, opts) => { assert.equal(cg, 7); return object("VNImageRequestHandler", { performRequests_error_: (reqs, err) => { assert.equal(reqs.length, 1); w.ranOCR = true; return !w.ocrFails; } }); } }) });
+    define("VNRecognizeTextRequest", { alloc: () => object("Raw", { init: () => object("VNRecognizeTextRequest", { setRecognitionLevel_() {}, setUsesLanguageCorrection_() {},
+      results: () => (w.ocrText || []).map(line => object("VNObs", { topCandidates_: n => { assert.equal(n, 1); return object("NSArray", { count: () => 1, firstObject: () => object("VNText", { string: () => line }) }); } })) }) }) });
+  }
   define("SBLockScreenManager", { sharedInstance: () => object("L", { isUILocked: () => w.locked }) }); define("SBBacklightController", { sharedInstanceForMainDisplay: () => object("B", { screenIsOn: () => w.lit }) });
   maker("UIViewController", { init: () => { const v = view("UIView", [0, 0, 400, 800]); return object("UIViewController", { view: () => v, presentViewController_animated_completion_: c => { w.sheet = c; }, presentedViewController: () => w.sheet }); } });
   maker("UIActivityViewController", { initWithActivityItems_applicationActivities_: items => { if (missing.includes("share")) throw new Error("no"); w.shared.push(...items); return object("UIActivityViewController", { popoverPresentationController: () => null }); } });
@@ -131,4 +136,17 @@ test("a shortcut that flips the setting opens it; another setting does not; an e
 });
 test("the setting, the switch and an old jinsb", () => {
   const w = world({ prefs: { buttons: false } }); assert.equal(w.press(), 1); const x = world(); x.open(); x.tap(x.editor(), "Pin"); x.open(); x.onSwitch(false); assert.equal(x.visible().length, 0); assert.equal(x.press(), 1); assert.match(world({ tools: false }).logs[0], /2\.4\.0/);
+});
+test("Text recognition copies the words out of the shot", () => {
+  const w = world({ ocrText: ["Hello", "world 42"] }); w.open(); w.drag([50, 100], [250, 340]); w.tap(w.editor(), "Text");
+  assert.equal(w.boardText, "Hello\nworld 42"); assert.equal(w.toast(), "Copied text"); assert.ok(w.ranOCR); assert.deepEqual(w.errors(), []);
+});
+test("Text: none found, failed, and Vision unavailable", () => {
+  const a = world({ ocrText: [] }); a.open(); a.tap(a.editor(), "Text"); assert.equal(a.toast(), "No text found"); assert.equal(a.boardText, undefined);
+  const b = world({ missing: ["vision"] }); b.open(); b.tap(b.editor(), "Text"); assert.equal(b.toast(), "Text recognition unavailable");
+  const c = world({ ocrText: ["x"], ocrFails: true }); c.open(); c.tap(c.editor(), "Text"); assert.equal(c.toast(), "Text recognition unavailable"); assert.equal(c.boardText, undefined);
+});
+test("Text from a pinned shot's menu", () => {
+  const w = world({ ocrText: ["pinned text"] }); w.open(); w.tap(w.editor(), "Pin"); const p = w.pins()[0];
+  w.gesture(p, "UITapGestureRecognizer").fire({ state: 3 }); w.tap(w.menu(), "Text"); assert.equal(w.boardText, "pinned text"); assert.equal(w.menu(), undefined); assert.deepEqual(w.errors(), []);
 });

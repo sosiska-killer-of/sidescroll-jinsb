@@ -46,11 +46,11 @@ ANICLOCK_PREFS = [
 ]
 
 
-PINSHOT_VERSION = "0.1.0"
+PINSHOT_VERSION = "0.2.0"
 PINSHOT_PREFS = [
     {"key": "buttons", "title": "Screenshot buttons open PinShot", "kind": "switch", "default": True},
     {"key": "trigger", "title": "Open PinShot (flip it, or let a shortcut do that)", "kind": "switch", "default": False},
-    {"kind": "note", "title": "Press the screenshot buttons and drag to crop; without a crop it is the whole screen. Draw, arrow, box and blur, then pin, copy, save or share. Press the buttons again for an ordinary screenshot."},
+    {"kind": "note", "title": "Press the screenshot buttons and drag to crop; without a crop it is the whole screen. Draw, arrow, box and blur, then pin, copy, save, share, or Text to copy the words in the shot. Press the buttons again for an ordinary screenshot."},
     {"kind": "note", "title": "A pin stays above all apps until you close it or respring: drag it, pinch it, tap it for its menu. Pins are hidden while the phone is locked."},
     {"kind": "note", "title": 'For Back Tap or the Action button: a shortcut with "Change Tweak Setting" of jinsb, this tweak\'s "Open PinShot", Toggle. Needs jinsb 2.4.0 or later with "Stay without jinsb" on.'},
 ]
@@ -63,7 +63,7 @@ def pinshot_package() -> dict:
         "version": PINSHOT_VERSION,
         "author": "original (MIT)",
         "section": "Screenshots",
-        "description": "Crop a screenshot while you take it, draw on it, blur parts of it, and pin it above all apps. Copy, save or share it from there.",
+        "description": "Crop a screenshot while you take it, draw on it, blur parts of it, copy the text out of it, and pin it above all apps. Copy, save or share it from there.",
         "prefs": PINSHOT_PREFS,
         "script": (HERE / "pinshot.js").read_text(encoding="utf-8"),
     }
