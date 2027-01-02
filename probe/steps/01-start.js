@@ -1,5 +1,5 @@
-(function () {if (globalThis.__tog) __tog(); let __n = 0; if (!globalThis.__fed) { globalThis.__fed = true; hook("MRUWaveformData", "amplitudes", () => { const t = ++__n / 20, k = Math.exp(-(t % 0.5) * 6); return [0.25 + 0.6 * k, 0.2 + 0.35 * k + 0.15 * Math.sin(t * 7), 0.35 + 0.25 * Math.sin(t * 5), 0.3 + 0.2 * Math.sin(t * 9 + 1), 0.25 + 0.3 * Math.exp(-(t % 0.25) * 9), 0.15 + 0.15 * Math.sin(t * 11)]; }); }
-globalThis.nm = o => String(o.call("class").description()); globalThis.has = (o, s) => !!o && o.respondsToSelector_(s); globalThis.__tog = () => toggle(false);
+(function () {let __n = 0; hook("MRUWaveformData", "amplitudes", () => { const t = ++__n / 20, k = Math.exp(-(t % 0.5) * 6); return [0.25 + 0.6 * k, 0.2 + 0.35 * k + 0.15 * Math.sin(t * 7), 0.35 + 0.25 * Math.sin(t * 5), 0.3 + 0.2 * Math.sin(t * 9 + 1), 0.25 + 0.3 * Math.exp(-(t % 0.25) * 9), 0.15 + 0.15 * Math.sin(t * 11)].map(v => Math.max(0, v)); });
+globalThis.nm = o => String(o.call("class").description()); globalThis.has = (o, s) => !!o && o.respondsToSelector_(s);
 (function () {// Mitsuha for jinsb, iOS 27: the jelly wave that dances to the music, on the Lock Screen and the Home Screen.
 // Port of Mitsuha Forever, https://github.com/ryannair05/MitsuhaForever and its libmitsuhaforever (MIT, Copyright (c) 2019 Andy Shin,
 // Copyright (c) 2019 Nepeta). Shapes, colours and delays are theirs.
@@ -63,7 +63,7 @@ function mitsuha(T) {
   // ---------------- the drawing ----------------
   const MODES = { Album: 2, Siri: 3, Custom: 2 }, SIRI = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const actions = names => { const d = {}; for (const n of names) { const a = cls("CABasicAnimation").animationWithKeyPath_(n); a.setDuration_(0.15); d[n] = a; } return d; };
-  // A path in the points of the place itself. (One path of size 1, stretched for each place, would be less work, but the renderer dies of it.)
+  // One path for all layers of a place that show the same beat.
   function shape(now, p, way, how) {             // how: "wave" goes down to the lower edge, "ring" back along the resting line, "line" is open
     const [W, H] = p.size, key = p.name + way; let path = now.made.get(key); if (path) return path; path = cls("UIBezierPath").bezierPath(); const low = how === "wave" ? H + 2 : p.base;
     path.moveToPoint_([0, how === "line" ? p.base : low]); if (how !== "line") path.addLineToPoint_([0, p.base]);
@@ -156,7 +156,7 @@ function mitsuha(T) {
   every(0.5, () => safely("look", look));
   onPrefs(() => { set = settings(); end(); artOf = null; if (on) safely("look", look); });
   onSwitch(now => { on = now; if (now) safely("look", look); else end(); });
-  log("Mitsuha " + VERSION + " is ready 04-full");
+  log("Mitsuha " + VERSION + " is ready");
 }
 
 if (typeof __jinsb === "undefined" || !__jinsb.tools || typeof newClass !== "function") log('Mitsuha: needs jinsb 2.4.0 or later with "Stay without jinsb" on');
