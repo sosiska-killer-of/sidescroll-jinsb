@@ -1,6 +1,7 @@
 (function () {let __n = 0; hook("MRUWaveformData", "amplitudes", () => { const t = ++__n / 20, k = Math.exp(-(t % 0.5) * 6); return [0.25 + 0.6 * k, 0.2 + 0.35 * k + 0.15 * Math.sin(t * 7), 0.35 + 0.25 * Math.sin(t * 5), 0.3 + 0.2 * Math.sin(t * 9 + 1), 0.25 + 0.3 * Math.exp(-(t % 0.25) * 9), 0.15 + 0.15 * Math.sin(t * 11)].map(v => Math.max(0, v)); });
 globalThis.nm = o => String(o.call("class").description()); globalThis.has = (o, s) => !!o && o.respondsToSelector_(s);
-(function () {// Mitsuha for jinsb, iOS 27: the jelly wave that dances to the music, on the Lock Screen and the Home Screen.
+globalThis.order = when => { for (const h of views("SBHomeScreenView")) log(when + ": " + h.subviews().map(s => nm(s) + (s.isHidden() ? " hidden" : "") + " z" + s.layer().zPosition()).join(" | ")); };
+order("before"); (function () {// Mitsuha for jinsb, iOS 27: the jelly wave that dances to the music, on the Lock Screen and the Home Screen.
 // Port of Mitsuha Forever, https://github.com/ryannair05/MitsuhaForever and its libmitsuhaforever (MIT, Copyright (c) 2019 Andy Shin,
 // Copyright (c) 2019 Nepeta). Shapes, colours and delays are theirs.
 //
@@ -16,7 +17,7 @@ const has = (o, s) => !!o && !!o.respondsToSelector_(s), ask = (o, s) => has(o, 
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v)), kind = o => String(o.class());
 const number = (k, d, low, high) => { const v = Number(pref(k)); return pref(k) !== null && Number.isFinite(v) ? clamp(v, low, high) : d; };
 const settings = () => ({
-  card: pref("card") !== false, lock: pref("lock") !== false, home: pref("home") !== false,
+  card: pref("card") !== false, lock: pref("lock") === true, home: pref("home") !== false,
   style: pref("style") || "Wave", colours: pref("colours") || "Album", hex: String(pref("hex") || ""), alpha: number("alpha", 60, 10, 100) / 100,
   points: Math.round(number("points", 8, 4, 24)), strength: number("strength", 100, 25, 400) / 100, offset: number("offset", 0, -150, 150),
 });

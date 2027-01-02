@@ -1,1 +1,1 @@
-"wait";
+order("home"); "x";

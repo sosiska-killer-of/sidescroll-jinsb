@@ -1,0 +1,1 @@
+const up = v => { let s = ""; while (v) { s += " < " + nm(v); v = v.superview(); } return s; }; [...views("SBIconListView"), ...views("SBDockView")].map(v => (v.isHidden() ? "hidden " : "") + nm(v) + up(v.superview())).join("\n");

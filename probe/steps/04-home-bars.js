@@ -1,1 +1,0 @@
-setPrefs({ style: "Bars" }); "bars";
