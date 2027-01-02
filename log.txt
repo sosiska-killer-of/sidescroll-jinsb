@@ -1,0 +1,13 @@
+386.3 bridge ready
+415.6 before: SBFStatusBarLegibilityView z0 | SBIconContentView z0 | SBHomeScreenBackdropView z0
+415.6 Mitsuha 0.1.1 is ready
+416.2 Mitsuha: is on the home (SBHomeScreenView)
+416.6 Mitsuha: hears the music
+417.3 Mitsuha: has a cover
+422.1 home: UIView z-1 | SBFStatusBarLegibilityView z0 | SBIconContentView z0 | SBHomeScreenBackdropView z0
+432.3 app open: UIView z-1 | SBFStatusBarLegibilityView z0 | SBIconContentView hidden z0 | SBHomeScreenBackdropView z0
+442.6 back: UIView z-1 | SBFStatusBarLegibilityView z0 | SBIconContentView z0 | SBHomeScreenBackdropView z0
+450.6 app open, entered now: SBFStatusBarLegibilityView z0 | SBIconContentView hidden z0 | SBHomeScreenBackdropView z0
+461.2 back 2: UIView z-1 | SBFStatusBarLegibilityView z0 | SBIconContentView z0 | SBHomeScreenBackdropView z0
+469.1 Mitsuha: is on the card (PLPlatterCustomContentView)
+482.6 unlocked: UIView z-1 | SBFStatusBarLegibilityView z0 | SBIconContentView hidden z0 | SBHomeScreenBackdropView z0

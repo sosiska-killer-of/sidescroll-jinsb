@@ -1,0 +1,41 @@
+
+/tmp/mits/bridge.dylib: replacing existing signature
+probe/Player.m:5:74: warning: 'atomic' attribute on property 'window' does not match the property inherited from 'UIApplicationDelegate' [-Wproperty-attribute-mismatch]
+    5 | @interface App : UIResponder <UIApplicationDelegate> @property UIWindow *window; @property AVAudioPlayer *player; @end
+      |                                                                          ^
+/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/System/Library/Frameworks/UIKit.framework/Headers/UIApplication.h:454:51: note: property declared here
+  454 | @property (nullable, nonatomic, strong) UIWindow *window API_AVAILABLE(ios(5.0));
+      |                                                   ^
+probe/Player.m:16:157: warning: performSelector may cause a leak because its selector is unknown [-Warc-performSelector-leaks]
+   16 | - (void)applicationDidBecomeActive:(UIApplication *)a { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [a performSelector:NSSelectorFromString(@"suspend")]; }); }
+      |                                                                                                                                                             ^
+probe/Player.m:16:173: note: used here
+   16 | - (void)applicationDidBecomeActive:(UIApplication *)a { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [a performSelector:NSSelectorFromString(@"suspend")]; }); }
+      |                                                                                                                                                                             ^
+2 warnings generated.
+/tmp/mits/Player.app: replacing existing signature
+test.player: 5154
+test.player: 5154
+test.player: 5154
+00-app.png
+01-start.png
+01-start.txt
+02-home.png
+02-home.txt
+03-open.png
+03-open.txt
+04-back.png
+04-back.txt
+05-open-again.png
+05-open-again.txt
+06-back.png
+06-back.txt
+07-lock.png
+07-lock.txt
+08-unlock.png
+08-unlock.txt
+09-where.png
+09-where.txt
+log.txt
+player.log
+run.log

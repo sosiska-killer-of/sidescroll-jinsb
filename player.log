@@ -1,0 +1,5 @@
+2027-01-02 09:19:49.245702+0000 0x54c6     Default     0x0                  5154   0    Player: (libAccessibility.dylib) [com.apple.Accessibility:AXSupportCommon] Read CategoryName: per-app = 1, category name = (null)
+2027-01-02 09:19:49.245911+0000 0x54c6     Default     0x0                  5154   0    Player: (libAccessibility.dylib) [com.apple.Accessibility:AXSupportCommon] Read CategoryName: per-app = 0, category name = (null)
+2027-01-02 09:19:49.463037+0000 0x54c6     Default     0x0                  5154   0    Player: category (null)
+2027-01-02 09:19:49.523269+0000 0x54c6     Default     0x0                  5154   0    Player: active (null)
+2027-01-02 09:19:50.055188+0000 0x54c6     Default     0x0                  5154   0    Player: play 1 (null)
