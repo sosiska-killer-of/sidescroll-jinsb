@@ -1,0 +1,1 @@
+String(wc) + " art " + String(wc.artworkImage()) + "\n" + String(wc.nowPlayingController()) + "\n" + String(wc.mrNowPlayingController()) + "\n" + (has(wc, "_ivarDescription") ? wc._ivarDescription() : "") + "\n" + (wc.mrNowPlayingController() ? wc.mrNowPlayingController()._ivarDescription() : "");

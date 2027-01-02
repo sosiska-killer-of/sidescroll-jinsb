@@ -13,3 +13,8 @@ shot() { xcrun simctl io "$ID" screenshot "out/$1.png" >/dev/null 2>&1; sips -Z 
 xcrun simctl launch "$ID" test.player; sleep 5; shot 00-app
 for f in probe/steps/*.js; do js "$f"; sleep 3; shot "$(basename "$f" .js)"; done
 cp /tmp/mits/log.txt out/; xcrun simctl spawn "$ID" log show --last 3m --predicate 'process == "Player"' 2>/dev/null | grep -E "category|active|play " | tail -5 > out/player.log; ls out
+SB=$(xcrun simctl spawn "$ID" launchctl list | awk '/com.apple.SpringBoard$/{print $1}'); ROOT=$(ps -o command= -p "$SB" | sed 's#/System/Library/CoreServices/SpringBoard.app.*##'); echo "root $ROOT"
+codesign -d --entitlements - --xml "$ROOT/System/Library/CoreServices/SpringBoard.app/SpringBoard" 2>/dev/null > out/sb.plist; xcrun segedit "$ROOT/System/Library/CoreServices/SpringBoard.app/SpringBoard" -extract __TEXT __entitlements out/sb2.plist
+ps -axo pid=,command= | grep "$ROOT" | grep -v grep | sed "s#$ROOT##" > out/ps.txt
+for b in $(find "$ROOT" \( -iname "MediaRemoteUI*" -o -iname "*NowPlaying*" -o -iname "*MediaControls*" \) \( -name "*.app" -o -name "*.appex" \)); do n=$(basename "$b"); x="$b/${n%.*}"; echo "$x"; xcrun segedit "$x" -extract __TEXT __entitlements "out/ent-$n.plist"; otool -L "$x" | grep -E "MediaControls|MediaCoreUI|MediaPlaybackCore"; done > out/hosts.txt 2>&1
+otool -l "$ROOT/System/Library/CoreServices/SpringBoard.app/SpringBoard" | grep -A3 sectname | grep -iE "ent" ; strings -a "$ROOT/System/Library/CoreServices/SpringBoard.app/SpringBoard" | grep -iE "tap|audio" | head -40 > out/sbstrings.txt

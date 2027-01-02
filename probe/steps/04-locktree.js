@@ -1,1 +1,0 @@
-const mm = cls("SBMediaController").sharedInstance(); "playing " + mm.isPlaying() + " lit " + backlight().screenIsOn() + " locked " + cls("SBLockScreenManager").sharedInstance().isUILocked() + "\n" + wins(30);
