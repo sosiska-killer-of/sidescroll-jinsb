@@ -46,6 +46,29 @@ ANICLOCK_PREFS = [
 ]
 
 
+PINSHOT_VERSION = "0.1.0"
+PINSHOT_PREFS = [
+    {"key": "buttons", "title": "Screenshot buttons open PinShot", "kind": "switch", "default": True},
+    {"key": "trigger", "title": "Open PinShot (flip it, or let a shortcut do that)", "kind": "switch", "default": False},
+    {"kind": "note", "title": "Press the screenshot buttons and drag to crop; without a crop it is the whole screen. Draw, arrow, box and blur, then pin, copy, save or share. Press the buttons again for an ordinary screenshot."},
+    {"kind": "note", "title": "A pin stays above all apps until you close it or respring: drag it, pinch it, tap it for its menu. Pins are hidden while the phone is locked."},
+    {"kind": "note", "title": 'For Back Tap or the Action button: a shortcut with "Change Tweak Setting" of jinsb, this tweak\'s "Open PinShot", Toggle. Needs jinsb 2.4.0 or later with "Stay without jinsb" on.'},
+]
+
+
+def pinshot_package() -> dict:
+    return {
+        "id": "com.sidescroll.pinshot",
+        "name": "PinShot",
+        "version": PINSHOT_VERSION,
+        "author": "original (MIT)",
+        "section": "Screenshots",
+        "description": "Crop a screenshot while you take it, draw on it, blur parts of it, and pin it above all apps. Copy, save or share it from there.",
+        "prefs": PINSHOT_PREFS,
+        "script": (HERE / "pinshot.js").read_text(encoding="utf-8"),
+    }
+
+
 def aniclock_package() -> dict:
     return {
         "id": "com.sidescroll.aniclock",
@@ -77,7 +100,7 @@ def build() -> dict:
     apps = json.loads((HERE / "apps.json").read_text(encoding="utf-8"))
     return {
         "name": "SideScroll",
-        "description": "Scroll and turn pages in apps with Camera Control, plus a Gravity tweak.",
+        "description": "Scroll and turn pages in apps with Camera Control, plus Gravity, AniClock and PinShot.",
         "packages": [
             {
                 "id": f"com.sidescroll.{key}",
@@ -91,7 +114,7 @@ def build() -> dict:
                 "script": script,
             }
             for key, (name, bundle) in apps.items()
-        ] + [gravity_package(), aniclock_package()],
+        ] + [gravity_package(), aniclock_package(), pinshot_package()],
     }
 
 

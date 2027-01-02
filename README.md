@@ -30,6 +30,17 @@ Gravitation; pages do not scroll meanwhile. This needs "Stay without jinsb" and 
 `gravity.js` is **GPL-3.0**, derived from Jamie's [Gravity tweak](https://github.com/jamie950315/jinsb-tweaks);
 see `LICENSE-GPL-3.0.txt`. The rest of this repository stays MIT.
 
+## PinShot
+
+Cropped screenshots that can be pinned above everything (section "Screenshots"). Press the screenshot
+buttons and drag to crop, draw (pen, arrow, box, blur), then pin, copy, save or share. The buttons once
+more, and it is an ordinary screenshot. A pin can be dragged, pinched and tapped for its menu; it stays
+until you close it or respring, and is hidden while the phone is locked.
+
+To open it with Back Tap or the Action button, make a shortcut with jinsb's "Change Tweak Setting",
+PinShot's "Open PinShot", Toggle. Needs jinsb 2.4.0 or later with "Stay without jinsb" on. The tools
+do not turn in landscape; the pictures are upright. `pinshot.js` is original code under MIT.
+
 ## AniClock
 
 An animated **Lock Screen** clock (section "Lock Screen"). It hooks `SBFLockScreenDateView`, hides the
