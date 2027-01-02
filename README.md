@@ -27,6 +27,8 @@ the effect. Triggers and physics are in the tweak's settings in jinsb.
 `gravity.js` is **GPL-3.0**, derived from Jamie's [Gravity tweak](https://github.com/jamie950315/jinsb-tweaks);
 see `LICENSE-GPL-3.0.txt`. The rest of this repository stays MIT.
 
+While Gravity is active you can **drag and fling the icons with your finger**, and page scrolling is locked; tap an empty spot (or shake, or wait for the time limit) to send them home. Turn this off with the "Drag icons" setting.
+
 ## AniClock
 
 An animated **Lock Screen** clock (section "Lock Screen"). It hooks `SBFLockScreenDateView`, hides the
