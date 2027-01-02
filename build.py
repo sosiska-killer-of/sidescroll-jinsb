@@ -56,6 +56,37 @@ PINSHOT_PREFS = [
 ]
 
 
+# The jelly wave of Mitsuha Forever; its authors' MIT notice is in LICENSE-Mitsuha.txt.
+MITSUHA_VERSION = "0.1.0"
+MITSUHA_PREFS = [
+    {"key": "card", "title": "In the player on the Lock Screen", "kind": "switch", "default": True},
+    {"key": "home", "title": "Behind the icons on the Home Screen", "kind": "switch", "default": True},
+    {"key": "lock", "title": "Behind the whole Lock Screen", "kind": "switch", "default": False},
+    {"key": "style", "title": "Style", "kind": "choice", "default": "Wave", "options": ["Wave", "Bars", "Line", "Dots", "Siri"]},
+    {"key": "colours", "title": "Colours", "kind": "choice", "default": "Album", "options": ["Album", "Siri", "Custom"]},
+    {"key": "hex", "title": "Custom colour, such as #00e5ff", "kind": "text", "default": "#00e5ff"},
+    {"key": "alpha", "title": "Opacity (%)", "kind": "slider", "default": 60, "min": 10, "max": 100, "step": 5},
+    {"key": "strength", "title": "Sensitivity (%)", "kind": "slider", "default": 100, "min": 25, "max": 400, "step": 5},
+    {"key": "points", "title": "Number of points", "kind": "slider", "default": 8, "min": 4, "max": 24, "step": 1},
+    {"key": "offset", "title": "Move the wave up or down", "kind": "slider", "default": 0, "min": -150, "max": 150, "step": 5},
+    {"kind": "note", "title": "Works with whatever plays on the phone itself, such as Music and Spotify. Sound that is sent to another device over AirPlay cannot be heard."},
+    {"kind": "note", "title": 'Needs jinsb 2.4.0 or later with "Stay without jinsb" on.'},
+]
+
+
+def mitsuha_package() -> dict:
+    return {
+        "id": "com.sidescroll.mitsuha",
+        "name": "Mitsuha",
+        "version": MITSUHA_VERSION,
+        "author": "c0ldra1n, Nepeta, Ryan Nair (MIT), ported to jinsb",
+        "section": "Lock Screen",
+        "description": "The jelly wave that dances to your music, in the Lock Screen player and behind the Home Screen's icons, in the colour of the album cover.",
+        "prefs": MITSUHA_PREFS,
+        "script": (HERE / "mitsuha.js").read_text(encoding="utf-8"),
+    }
+
+
 def pinshot_package() -> dict:
     return {
         "id": "com.sidescroll.pinshot",
@@ -100,7 +131,7 @@ def build() -> dict:
     apps = json.loads((HERE / "apps.json").read_text(encoding="utf-8"))
     return {
         "name": "SideScroll",
-        "description": "Scroll and turn pages in apps with Camera Control, plus Gravity, AniClock and PinShot.",
+        "description": "Scroll and turn pages in apps with Camera Control, plus Gravity, AniClock, PinShot and Mitsuha.",
         "packages": [
             {
                 "id": f"com.sidescroll.{key}",
@@ -114,7 +145,7 @@ def build() -> dict:
                 "script": script,
             }
             for key, (name, bundle) in apps.items()
-        ] + [gravity_package(), aniclock_package(), pinshot_package()],
+        ] + [gravity_package(), aniclock_package(), pinshot_package(), mitsuha_package()],
     }
 
 

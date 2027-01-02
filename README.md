@@ -41,6 +41,16 @@ To open it with Back Tap or the Action button, make a shortcut with jinsb's "Cha
 PinShot's "Open PinShot", Toggle. Needs jinsb 2.4.0 or later with "Stay without jinsb" on. The tools
 do not turn in landscape; the pictures are upright. `pinshot.js` is original code under MIT.
 
+## Mitsuha
+
+The jelly wave of [Mitsuha Forever](https://github.com/ryannair05/MitsuhaForever): it dances to what you play, in the
+Lock Screen's player, behind the Home Screen's icons, or behind the whole Lock Screen, in the colour of the album cover.
+Styles: wave, bars, line, dots, Siri. Not ported: the wave inside Music and Spotify themselves, and in Control Center.
+
+The sound comes from iOS's own analyzer (`MRUAudioAnalyzer`, the small waveform of the player): six bands, 20 times a
+second, only while the wave can be seen. Sound sent to another device over AirPlay cannot be heard. Needs jinsb 2.4.0 or
+later with "Stay without jinsb" on. `mitsuha.js` is MIT; see `LICENSE-Mitsuha.txt` for the original authors.
+
 ## AniClock
 
 An animated **Lock Screen** clock (section "Lock Screen"). It hooks `SBFLockScreenDateView`, hides the
