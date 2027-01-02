@@ -4,7 +4,7 @@
 // Everything is a window of SpringBoard. Windows made here do not turn with the interface: their points are those of the
 // upright display, and so are all points below. The editor covers the whole screen and takes every touch, so each way out hides
 // it first, and whatever fails while it opens ends in an ordinary screenshot.
-const VERSION = "0.1.0", TARGET = "SideScrollPinShotTarget", LEVEL = 1101;
+const VERSION = "0.2.1", TARGET = "SideScrollPinShotTarget", LEVEL = 1101;
 const LINE = 4, CORNER = 30, SMALLEST = 12, COARSE = 14;       // points; COARSE: what one pixel of a blurred part stands for
 const COLOURS = ["systemRedColor", "systemYellowColor", "systemGreenColor", "systemBlueColor", "blackColor", "whiteColor"];
 const IDLE = 300000;                                           // an editor nobody closes ends after this many milliseconds
@@ -83,9 +83,21 @@ function pinShot(T) {
   const copy = pin => { cls("UIPasteboard").generalPasteboard().setImage_(forUse(pin)); say("Copied"); };
   // Vision text recognition. performRequests: runs synchronously here; a cropped shot is small, so it is quick.
   // Returns the text, "" when it found none, or null when Vision is missing or it failed.
+  // Vision is not loaded into SpringBoard by default, so its classes are absent until we pull the
+  // framework in. It is an Apple-signed system framework (in the dyld shared cache), so this loads no
+  // unsigned code — it just makes VNRecognizeTextRequest resolve.
+  let visionReady = false;
+  function ensureVision() {
+    if (visionReady || cls("VNRecognizeTextRequest")) return (visionReady = !!cls("VNRecognizeTextRequest"));
+    if (!T || !T.C || !T.mem) return false;
+    try { T.C("dlopen", T.mem("/System/Library/Frameworks/Vision.framework/Vision"), 1n); }
+    catch (e) { log("PinShot: loading Vision:", String(e)); }
+    return (visionReady = !!cls("VNRecognizeTextRequest"));
+  }
   function recognizeText(image) {
+    if (!ensureVision()) { log("PinShot: Vision is not available here"); return null; }
     const Handler = cls("VNImageRequestHandler"), Request = cls("VNRecognizeTextRequest");
-    if (!Handler || !Request) { log("PinShot: Vision is not available here"); return null; }
+    if (!Handler || !Request) return null;
     const req = Request.alloc().init();
     if (req.respondsToSelector_("setRecognitionLevel:")) req.setRecognitionLevel_(1);              // 1: accurate
     if (req.respondsToSelector_("setUsesLanguageCorrection:")) req.setUsesLanguageCorrection_(true);
