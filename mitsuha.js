@@ -6,7 +6,7 @@
 // waveform of the player: MRUAudioAnalyzer. It hears one process, needs no more than what SpringBoard is allowed to do, and tells its
 // observers on the main thread, 20 times a second, how loud six bands are (0 to 1). Core Animation draws what is between two of those.
 // Since iOS 16 the player on the Lock Screen is a Live Activity, drawn by another process: the wave goes into its card, below that picture.
-const VERSION = "0.1.0", LISTENER = "SideScrollMitsuhaListener";
+const VERSION = "0.1.1", LISTENER = "SideScrollMitsuhaListener";
 const LAG = 5;                                   // the second wave repeats the first this many beats (of 1/20 s) later, a third one twice as many
 const QUIET = 0.004, PATIENCE = 20;              // below this it is silence; after so many silent beats the wave goes away
 
@@ -125,24 +125,26 @@ function mitsuha(T) {
   }
   const places = [
     { name: "card", find: () => { for (const v of views("CSActivityContentView")) if (seen(v) && isPlayer(v)) { let h = v; for (let i = 0; i < 4 && h && kind(h) !== "PLPlatterCustomContentView"; i++) h = h.superview(); h = h && kind(h) === "PLPlatterCustomContentView" ? h : v.superview(); return { host: h, mark: v }; } return null; },
-      good: p => seen(p.mark) && isPlayer(p.mark), put: p => p.host.insertSubview_atIndex_(p.view, 0) },
-    { name: "lock", find: () => { const v = views("CSMainPageView")[0]; return v ? { host: v } : null; }, good: p => seen(p.host), put: p => p.host.insertSubview_atIndex_(p.view, 0) },
+      good: p => seen(p.mark) && isPlayer(p.mark), },
+    { name: "lock", find: () => { const v = views("CSMainPageView")[0]; return v ? { host: v } : null; }, good: p => seen(p.host) },
     { name: "home", find: () => { const v = views("SBHomeScreenView")[0]; if (!v) return null; const mark = v.subviews().find(s => kind(s) === "SBIconContentView"); return mark ? { host: v, mark } : null; },       // (hidden while an app is open)
-      good: p => seen(p.host) && !p.mark.isHidden() && !covered(), put: p => p.host.insertSubview_belowSubview_(p.view, p.mark) },
+      good: p => seen(p.host) && !p.mark.isHidden() && !covered() },
   ];
   const covered = () => { const s = places[1].host || places[0].host; return s ? seen(s) : !!ask(cls("SBLockScreenManager").sharedInstance(), "isUILocked"); };
   function leave(p) { const v = p.view; p.view = p.host = p.mark = p.root = null; p.layers = []; p.shown = false; if (v) safely("leave", () => v.removeFromSuperview()); }
   function enter(p, found) {
     leave(p); Object.assign(p, found); const b = p.host.bounds(); p.size = [b[2], b[3]]; p.view = cls("UIView").alloc().initWithFrame_([0, 0, b[2], b[3]]); p.view.setUserInteractionEnabled_(false); p.view.setClipsToBounds_(true);
-    if (p.name === "card") { const r = Number(p.host.layer().cornerRadius()) || 24; p.view.layer().setCornerRadius_(r); p.view.layer().setCornerCurve_("continuous"); } p.put(p); build(p); note("is on the " + p.name + " (" + kind(p.host) + ")");
+    if (p.name === "card") { const r = Number(p.host.layer().cornerRadius()) || 24; p.view.layer().setCornerRadius_(r); p.view.layer().setCornerCurve_("continuous"); } put(p); build(p); note("is on the " + p.name + " (" + kind(p.host) + ")");
   }
   function visit(p, search) {
     if (!set[p.name]) { if (p.view) leave(p); return false; }
     let good = !!p.view && p.good(p); if (!good && p.name === "card" && p.view) leave(p);
     if (!p.view && search) { const found = p.find(); if (found) { enter(p, found); good = p.good(p); } }
-    if (good) { const b = p.host.bounds(); if (Math.abs(b[2] - p.size[0]) + Math.abs(b[3] - p.size[1]) > 0.5) { p.size = [b[2], b[3]]; p.view.setFrame_([0, 0, b[2], b[3]]); build(p); } if (!sameView(p.view.superview(), p.host)) p.put(p); }
+    if (good) { const b = p.host.bounds(); if (Math.abs(b[2] - p.size[0]) + Math.abs(b[3] - p.size[1]) > 0.5) { p.size = [b[2], b[3]]; p.view.setFrame_([0, 0, b[2], b[3]]); build(p); } if (!sameView(p.view.superview(), p.host)) put(p); }
     if (!good && p.view && p.shown) fade(p, 0); p.shown = good; return good;
   }
+  // Below everything else in there, by depth, too: iOS puts the icons back at a place of their own whenever an app closes, and that was below the wave.
+  const put = p => { p.view.layer().setZPosition_(-1); p.host.insertSubview_atIndex_(p.view, 0); };
   const sameView = (a, b) => !!a && !!b && !!a.isEqual_(b);
   function look() {
     if (!on) return; const music = media(), plays = light().screenIsOn() && music.isPlaying(); let any = false;

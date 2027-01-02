@@ -13,7 +13,7 @@ function world({ prefs = {}, owner = "com.apple.MediaRemoteUI", pixel = [200, 10
     return self;
   }
   const setters = (d, names) => Object.fromEntries(names.map(n => [`set${n}_`, v => { d[n] = v; }]));
-  const layer = (name = "CALayer") => { const d = { kids: [], sets: 0 }; const l = object(name, { d, ...setters(d, ["Frame", "Opacity", "CompositingFilter", "Actions", "CornerRadius", "CornerCurve", "FillColor", "StrokeColor", "LineWidth", "LineJoin", "BackgroundColor"]), setPath_: v => { d.Path = v; d.sets++; }, cornerRadius: () => d.CornerRadius || 0, addSublayer_: x => { d.kids.push(x); x.d.up = d; }, removeFromSuperlayer: () => { d.up.kids.splice(d.up.kids.findIndex(x => x.d === d), 1); } }); return l; };
+  const layer = (name = "CALayer") => { const d = { kids: [], sets: 0 }; const l = object(name, { d, ...setters(d, ["Frame", "Opacity", "CompositingFilter", "Actions", "CornerRadius", "CornerCurve", "ZPosition", "FillColor", "StrokeColor", "LineWidth", "LineJoin", "BackgroundColor"]), setPath_: v => { d.Path = v; d.sets++; }, cornerRadius: () => d.CornerRadius || 0, addSublayer_: x => { d.kids.push(x); x.d.up = d; }, removeFromSuperlayer: () => { d.up.kids.splice(d.up.kids.findIndex(x => x.d === d), 1); } }); return l; };
   function view(name, frame, kids = [], more = {}) {
     const d = { frame, kids: [], up: null, hidden: false, layer: layer() }, v = object(name, { d, frame: () => d.frame, setFrame_: f => { d.frame = f; }, bounds: () => [0, 0, d.frame[2], d.frame[3]], layer: () => d.layer, subviews: () => [...d.kids], superview: () => d.up, isHidden: () => d.hidden, setUserInteractionEnabled_() {}, setClipsToBounds_() {},
       window: () => { let x = v; while (x.d.up) x = x.d.up; return x.class().toString().endsWith("Window") ? x : null; }, nextResponder: () => d.controller || d.up, removeFromSuperview: () => { if (d.up) d.up.d.kids.splice(d.up.d.kids.indexOf(v), 1); d.up = null; },
@@ -62,7 +62,11 @@ test("the colour is that of the cover, livelier; another song changes it", () =>
 test("silence hides the wave; a pause, a dark screen and an app stop the listening", () => {
   const w = world(); w.run(1); w.beat(LOUD); w.beat([0, 0, 0, 0, 0, 0], 20); assert.equal(w.root(w.main).Opacity, 0); w.beat(LOUD); assert.equal(w.root(w.main).Opacity, 1);
   for (const [stop, go] of [[() => { w.playing = false; }, () => { w.playing = true; }], [() => { w.lit = false; }, () => { w.lit = true; }]]) { stop(); w.run(0.5); assert.equal(w.observers.size, 0); assert.equal(w.root(w.main).Opacity, 0); go(); w.run(0.5); assert.equal(w.observers.size, 1); w.beat(LOUD); assert.equal(w.root(w.main).Opacity, 1); }
-  w.home(); w.run(1); assert.ok(w.wave(w.homeView)); w.beat(LOUD); assert.equal(w.root(w.homeView).Opacity, 1); assert.equal(w.homeView.d.kids.indexOf(w.wave(w.homeView)), w.homeView.d.kids.indexOf(w.icons) - 1); w.icons.d.hidden = true; w.run(0.5); assert.equal(w.observers.size, 0); assert.equal(w.root(w.homeView).Opacity, 0); assert.deepEqual(w.errors(), []);
+  w.home(); w.run(1); assert.ok(w.wave(w.homeView)); w.beat(LOUD); assert.equal(w.root(w.homeView).Opacity, 1); assert.equal(w.homeView.d.kids.indexOf(w.wave(w.homeView)), 0); w.icons.d.hidden = true; w.run(0.5); assert.equal(w.observers.size, 0); assert.equal(w.root(w.homeView).Opacity, 0); assert.deepEqual(w.errors(), []);
+});
+test("the icons stay above the wave when iOS puts them somewhere else", () => {
+  const w = world(); w.home(); w.run(1); const drawn = () => w.homeView.d.kids.map((v, i) => [v.d.layer.d.ZPosition || 0, i, v]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+  for (const at of [0, 1, 2]) { w.homeView.insertSubview_atIndex_(w.icons, at); w.run(1); w.beat(LOUD); assert.equal(drawn()[0], w.wave(w.homeView)); } for (const host of [w.main, w.platter]) if (w.wave(host)) assert.equal(w.wave(host).d.layer.d.ZPosition, -1); assert.deepEqual(w.errors(), []);
 });
 test("another app's Live Activity gets no wave; another player is heard", () => {
   const w = world({ owner: "com.pizza.delivery" }); w.run(1); assert.equal(w.wave(w.platter), undefined); assert.ok(w.logs.some(l => l.includes("com.pizza.delivery"))); w.pid = 88; w.run(0.5); assert.deepEqual([...w.observers.keys()], [88]);

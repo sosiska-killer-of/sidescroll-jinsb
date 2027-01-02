@@ -57,7 +57,7 @@ PINSHOT_PREFS = [
 
 
 # The jelly wave of Mitsuha Forever; its authors' MIT notice is in LICENSE-Mitsuha.txt.
-MITSUHA_VERSION = "0.1.0"
+MITSUHA_VERSION = "0.1.1"
 MITSUHA_PREFS = [
     {"key": "card", "title": "In the player on the Lock Screen", "kind": "switch", "default": True},
     {"key": "home", "title": "Behind the icons on the Home Screen", "kind": "switch", "default": True},
