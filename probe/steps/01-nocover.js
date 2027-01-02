@@ -1,4 +1,6 @@
-globalThis.nm = o => String(o.call("class").description());(function () {// Mitsuha for jinsb, iOS 27: the jelly wave that dances to the music, on the Lock Screen and the Home Screen.
+(function () {if (globalThis.__tog) __tog(); let __n = 0; if (!globalThis.__fed) { globalThis.__fed = true; hook("MRUWaveformData", "amplitudes", () => { const t = ++__n / 20, k = Math.exp(-(t % 0.5) * 6); return [0.25 + 0.6 * k, 0.2 + 0.35 * k + 0.15 * Math.sin(t * 7), 0.35 + 0.25 * Math.sin(t * 5), 0.3 + 0.2 * Math.sin(t * 9 + 1), 0.25 + 0.3 * Math.exp(-(t % 0.25) * 9), 0.15 + 0.15 * Math.sin(t * 11)]; }); }
+globalThis.nm = o => String(o.call("class").description()); globalThis.has = (o, s) => !!o && o.respondsToSelector_(s); globalThis.__tog = () => toggle(false);
+(function () {// Mitsuha for jinsb, iOS 27: the jelly wave that dances to the music, on the Lock Screen and the Home Screen.
 // Port of Mitsuha Forever, https://github.com/ryannair05/MitsuhaForever and its libmitsuhaforever (MIT, Copyright (c) 2019 Andy Shin,
 // Copyright (c) 2019 Nepeta). Shapes, colours and delays are theirs.
 //
@@ -9,7 +11,6 @@ globalThis.nm = o => String(o.call("class").description());(function () {// Mits
 const VERSION = "0.1.0", LISTENER = "SideScrollMitsuhaListener";
 const LAG = 5;                                   // the second wave repeats the first this many beats (of 1/20 s) later, a third one twice as many
 const QUIET = 0.004, PATIENCE = 20;              // below this it is silence; after so many silent beats the wave goes away
-const DEEP = 40;                                 // wave heights below the resting line: always past the lower edge
 
 const has = (o, s) => !!o && !!o.respondsToSelector_(s), ask = (o, s) => has(o, s) ? o[s.replace(/:/g, "_")]() : null;
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v)), kind = o => String(o.class());
@@ -27,9 +28,9 @@ function spread(bands, n, tied) {
   for (let i = 0; i < inner; i++) { const at = inner > 1 ? i * (bands.length - 1) / (inner - 1) : 0, low = Math.floor(at), high = Math.min(low + 1, bands.length - 1); out.push(bands[low] + (bands[high] - bands[low]) * (at - low)); }
   return tied ? [0, ...out, 0] : out;
 }
-// The jelly: two curves from point to point, flat where they meet a point. [x, y, control x, control y]; up is negative.
-function jelly(heights, width, height) {
-  const at = i => [i * width / (heights.length - 1), -heights[i] * height], out = [];
+// The jelly: two curves from point to point, flat where they meet a point. [x, y, control x, control y]; up is less.
+function jelly(heights, width, height, base) {
+  const at = i => [i * width / (heights.length - 1), base - heights[i] * height], out = [];
   for (let i = 1; i < heights.length; i++) { const [x1, y1] = at(i - 1), [x2, y2] = at(i), x = (x1 + x2) / 2, y = (y1 + y2) / 2; out.push([x, y, (x1 + x) / 2, y1], [x2, y2, (x + x2) / 2, y2]); }
   return out;
 }
@@ -62,15 +63,16 @@ function mitsuha(T) {
   // ---------------- the drawing ----------------
   const MODES = { Album: 2, Siri: 3, Custom: 2 }, SIRI = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const actions = names => { const d = {}; for (const n of names) { const a = cls("CABasicAnimation").animationWithKeyPath_(n); a.setDuration_(0.15); d[n] = a; } return d; };
-  function shape(now, width, height, how) {      // one path for all layers that want the same
-    const key = how + width + "," + height; let p = now.made.get(key); if (p) return p; p = cls("UIBezierPath").bezierPath(); const curve = jelly(spread(now.bands, set.points, true), width, height);
-    if (how === "line") p.moveToPoint_([0, 0]); else { p.moveToPoint_([0, how === "wave" ? DEEP * height : 0]); p.addLineToPoint_([0, 0]); }
-    for (const [x, y, cx, cy] of curve) p.addQuadCurveToPoint_controlPoint_([x, y], [cx, cy]);
-    if (how === "wave") p.addLineToPoint_([width, DEEP * height]); if (how !== "line") p.closePath(); now.made.set(key, p); return p;
+  // A path in the points of the place itself. (One path of size 1, stretched for each place, would be less work, but the renderer dies of it.)
+  function shape(now, p, way, how) {             // how: "wave" goes down to the lower edge, "ring" back along the resting line, "line" is open
+    const [W, H] = p.size, key = p.name + way; let path = now.made.get(key); if (path) return path; path = cls("UIBezierPath").bezierPath(); const low = how === "wave" ? H + 2 : p.base;
+    path.moveToPoint_([0, how === "line" ? p.base : low]); if (how !== "line") path.addLineToPoint_([0, p.base]);
+    for (const [x, y, cx, cy] of jelly(spread(now.bands, set.points, true), W, p.tall * way, p.base)) path.addQuadCurveToPoint_controlPoint_([x, y], [cx, cy]);
+    if (how !== "line") { path.addLineToPoint_([W, low]); path.closePath(); } now.made.set(key, path); return path;
   }
   function build(p) {
     const old = p.root; p.layers = []; p.root = cls("CALayer").layer(); p.root.setFrame_([0, 0, p.size[0], p.size[1]]); p.root.setOpacity_(0); p.opacity = 0; p.view.layer().addSublayer_(p.root); if (old) old.removeFromSuperlayer();
-    const [W, H] = p.size, middle = set.style === "Siri", base = (p.name === "card" ? H * (middle ? 0.5 : 0.72) : H - (middle ? 190 : 120)) - set.offset, tall = p.name === "card" ? H * (middle ? 0.42 : 0.55) : 170, n = MODES[set.colours] || 2;
+    const [W, H] = p.size, middle = set.style === "Siri", base = p.base = (p.name === "card" ? H * (middle ? 0.5 : 0.72) : H - (middle ? 190 : 120)) - set.offset, tall = p.tall = p.name === "card" ? H * (middle ? 0.42 : 0.55) : 170, n = MODES[set.colours] || 2;
     for (let i = 0; i < (set.style === "Bars" || set.style === "Dots" || set.style === "Line" ? (n === 3 ? 3 : 1) : n); i++) {
       const common = l => { if (n === 3) l.setCompositingFilter_("screenBlendMode"); p.root.addSublayer_(l); return l; };
       if (set.style === "Bars" || set.style === "Dots") {
@@ -80,10 +82,9 @@ function mitsuha(T) {
         p.layers.push({ lag: i * LAG, paint: c => bars.forEach(l => l.setBackgroundColor_(c)), put: now => put(spread(now.bands, set.points, false)) }); continue;
       }
       for (const way of middle ? [1, -1] : [1]) {
-        const l = common(cls("CAShapeLayer").layer()), line = set.style === "Line", how = line ? "line" : middle ? "ring" : "wave"; l.setActions_(actions(["path"]));
-        l.setAffineTransform_(line ? [1, 0, 0, 1, 0, base] : [W, 0, 0, way * tall, 0, base]);       // a wave is one path of size 1 for every place; a line would not keep its width
+        const l = common(cls("CAShapeLayer").layer()), line = set.style === "Line", how = line ? "line" : middle ? "ring" : "wave"; l.setActions_(actions(["path"])); l.setFrame_([0, 0, W, H]);
         if (line) { l.setFillColor_(null); l.setLineWidth_(5); l.setLineJoin_("round"); }
-        p.layers.push({ lag: i * LAG, paint: c => line ? l.setStrokeColor_(c) : l.setFillColor_(c), put: now => l.setPath_((line ? shape(now, W, tall, how) : shape(now, 1, 1, how)).CGPath()), turn: i });
+        p.layers.push({ lag: i * LAG, paint: c => line ? l.setStrokeColor_(c) : l.setFillColor_(c), put: now => l.setPath_(shape(now, p, way, how).CGPath()) });
       }
     }
     paint(p); const rest = { bands: [0, 0, 0, 0, 0, 0], made: new Map() }; for (const l of p.layers) l.put(rest);
@@ -155,10 +156,10 @@ function mitsuha(T) {
   every(0.5, () => safely("look", look));
   onPrefs(() => { set = settings(); end(); artOf = null; if (on) safely("look", look); });
   onSwitch(now => { on = now; if (now) safely("look", look); else end(); });
-  log("Mitsuha " + VERSION + " is ready a-nohook-nocover");
+  log("Mitsuha " + VERSION + " is ready 01-nocover");
 }
 
 if (typeof __jinsb === "undefined" || !__jinsb.tools || typeof newClass !== "function") log('Mitsuha: needs jinsb 2.4.0 or later with "Stay without jinsb" on');
 else if (!cls("MRUAudioAnalyzer")) log("Mitsuha: this version of iOS has no MRUAudioAnalyzer");
 else mitsuha(__jinsb.tools);
-})(); "started";
+})(); })(); "started";
