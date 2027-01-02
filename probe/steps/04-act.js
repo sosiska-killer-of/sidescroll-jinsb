@@ -1,0 +1,2 @@
+globalThis.vc = v => { let r = v.nextResponder(); while (r && !r.isKindOfClass_(cls("UIViewController"))) r = r.nextResponder(); return r; };
+views("CSActivityContentView").map(vc).map(c => { const h = c.valueForKey_("hostViewController"); return methods("CSActivityViewController") + iv(h).split("\nin UIViewController")[0] + methods(nm(h)) + ["descriptor", "activityDescriptor", "activityHost", "host"].filter(n => has(h, n)).map(n => n + " = " + String(h[n]()) + "\n" + iv(h[n]())).join("\n"); }).join("\n------\n");
