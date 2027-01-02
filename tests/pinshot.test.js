@@ -48,7 +48,7 @@ function world({ prefs = {}, captures = ["_UICreateScreenUIImage"], turned = 1, 
   w.defineVision = () => {
     define("VNImageRequestHandler", { alloc: () => object("Raw", { initWithCGImage_options_: (cg, opts) => { assert.equal(cg, 7); return object("VNImageRequestHandler", { performRequests_error_: (reqs, err) => { assert.equal(reqs.length, 1); w.ranOCR = true; return !w.ocrFails; } }); } }) });
     define("VNRecognizeTextRequest", { alloc: () => object("Raw", { init: () => object("VNRecognizeTextRequest", { setRecognitionLevel_() {}, setUsesLanguageCorrection_() {},
-      results: () => (w.ocrText || []).map(line => object("VNObs", { topCandidates_: n => { assert.equal(n, 1); return object("NSArray", { count: () => 1, firstObject: () => object("VNText", { string: () => line }) }); } })) }) }) });
+      results: () => (w.ocrText || []).map(line => object("VNObs", { topCandidates_: n => { assert.equal(n, 1); return [object("VNText", { string: () => line })]; } })) }) }) });
   };
   if (!missing.includes("vision")) w.defineVision();
   define("SBLockScreenManager", { sharedInstance: () => object("L", { isUILocked: () => w.locked }) }); define("SBBacklightController", { sharedInstanceForMainDisplay: () => object("B", { screenIsOn: () => w.lit }) });
