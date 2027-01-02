@@ -13,10 +13,4 @@ shot() { xcrun simctl io "$ID" screenshot "out/$1.png" >/dev/null 2>&1; sips -Z 
 xcrun simctl launch "$ID" test.player; sleep 5; shot 00-app
 for f in probe/steps/*.js; do js "$f"; sleep 3; shot "$(basename "$f" .js)"; done
 cp /tmp/mits/log.txt out/; xcrun simctl spawn "$ID" log show --last 3m --predicate 'process == "Player"' 2>/dev/null | grep -E "category|active|play " | tail -5 > out/player.log; ls out
-sleep 5; for f in $(ls -t ~/Library/Logs/DiagnosticReports/SpringBoard*.ips 2>/dev/null | head -2); do python3 - "$f" <<'P' >> out/crash.txt
-import json,sys
-t=open(sys.argv[1]).read(); b=json.loads(t[t.index('\n')+1:]); im=b['usedImages']; print(b.get('exception'), b.get('termination'), b.get('asi'), b.get('lastExceptionBacktrace') and [x.get('symbol') for x in b['lastExceptionBacktrace']][:25])
-for th in b['threads']:
-    if th.get('triggered'): print('thread', th.get('queue'), th.get('name')); print('\n'.join(f"  {im[x['imageIndex']].get('name')} {x.get('symbol')} +{x.get('symbolLocation')}" for x in th['frames'][:40]))
-P
-done
+cp /tmp/mits/crash.txt out/ 2>/dev/null; true

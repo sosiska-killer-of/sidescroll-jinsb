@@ -4,7 +4,13 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <fcntl.h>
 #define DIR @"/tmp/mits/"
+static char last[64][96]; static int lastAt;
+static void died(int sig) { int f = open("/tmp/mits/crash.txt", O_CREAT | O_WRONLY | O_APPEND, 0644); dprintf(f, "signal %d\n", sig); void *b[80]; backtrace_symbols_fd(b, backtrace(b, 80), f); for (int i = 0; i < 64; i++) dprintf(f, "%s\n", last[(lastAt + i) % 64]); close(f); signal(sig, SIG_DFL); raise(sig); }
+static void threw(NSException *e) { int f = open("/tmp/mits/crash.txt", O_CREAT | O_WRONLY | O_APPEND, 0644); dprintf(f, "exception %s\n%s\n", e.description.UTF8String, [e.callStackSymbols componentsJoinedByString:@"\n"].UTF8String); close(f); }
 static JSContext *js; static NSMutableDictionary<NSNumber *, id> *objects; static NSMapTable *ids; static NSMutableDictionary<NSString *, JSValue *> *hooks; static long next = 1;
 static void say(NSString *s) { NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:DIR @"log.txt"]; if (!h) { [@"" writeToFile:DIR @"log.txt" atomically:NO encoding:4 error:nil]; h = [NSFileHandle fileHandleForWritingAtPath:DIR @"log.txt"]; } [h seekToEndOfFile]; [h writeData:[[s stringByAppendingString:@"\n"] dataUsingEncoding:4]]; [h closeFile]; }
 static id handle(id o) { if (!o) return NSNull.null; NSNumber *n = [ids objectForKey:o]; if (!n) { n = @(next++); [ids setObject:n forKey:o]; objects[n] = o; } return @{ @"__h": n }; }
@@ -26,7 +32,7 @@ static id got(const void *b, const char *t) { t = bare(t); if (*t == 'v') return
     switch (*t) { case 'd': return @(*(double *)b); case 'f': return @(*(float *)b); case 'B': return @(*(BOOL *)b); case 'c': return @(*(char *)b); case 'i': return @(*(int *)b); case 'I': return @(*(unsigned *)b); case 's': return @(*(short *)b); default: return @(*(long long *)b); } }
 static id answer(NSInvocation *i) { const char *t = i.methodSignature.methodReturnType; if (*bare(t) == 'v') return NSNull.null; char b[256] = {0}; [i getReturnValue:b]; return got(b, t); }
 static id sendTo(id o, NSString *name, NSArray *args) {
-    if (!o) return NSNull.null; SEL s = NSSelectorFromString(name); NSMethodSignature *m = [o methodSignatureForSelector:s]; if (!m) { [js evaluateScript:@""]; js.exception = [JSValue valueWithNewErrorFromMessage:[NSString stringWithFormat:@"no method %@ of %@", name, [o class]] inContext:js]; return nil; }
+    if (!o) return NSNull.null; snprintf(last[lastAt++ % 64], 96, "%s %s", object_getClassName(o), name.UTF8String); SEL s = NSSelectorFromString(name); NSMethodSignature *m = [o methodSignatureForSelector:s]; if (!m) { [js evaluateScript:@""]; js.exception = [JSValue valueWithNewErrorFromMessage:[NSString stringWithFormat:@"no method %@ of %@", name, [o class]] inContext:js]; return nil; }
     if (m.numberOfArguments - 2 != args.count) { js.exception = [JSValue valueWithNewErrorFromMessage:[NSString stringWithFormat:@"%@: %lu arguments", name, (unsigned long)args.count] inContext:js]; return nil; }
     NSInvocation *i = [NSInvocation invocationWithMethodSignature:m]; i.selector = s; NSMutableArray *keep = [NSMutableArray array]; for (NSUInteger k = 0; k < args.count; k++) { const char *t = [m getArgumentTypeAtIndex:k + 2]; if (*bare(t) == '@') { id x = fromJS(args[k]); if (x) [keep addObject:x]; __unsafe_unretained id u = x; [i setArgument:&u atIndex:k + 2]; } else put(i, k + 2, t, args[k]); }
     @try { [i invokeWithTarget:o]; } @catch (NSException *e) { js.exception = [JSValue valueWithNewErrorFromMessage:e.description inContext:js]; return nil; }
@@ -50,7 +56,7 @@ globalThis.newClass = (n, s, m) => { for (const k of Object.keys(m)) __method(n,
 globalThis.__jinsb = { tools: { C: (name, ...a) => BigInt(__c(name, a.map(x => typeof x === 'object' && x ? x.__p : String(x)))) } };";
 static id run(NSString *code, NSString *name) { js.exception = nil; JSValue *v = [js evaluateScript:code withSourceURL:[NSURL URLWithString:name]]; if (js.exception) { NSString *e = [NSString stringWithFormat:@"%@: %@ line %@ %@", name, js.exception, js.exception[@"line"], js.exception[@"stack"]]; js.exception = nil; say(e); return e; } return v.toString; }
 static void find(UIView *v, Class c, NSMutableArray *out) { if ([v isKindOfClass:c]) [out addObject:v]; for (UIView *s in v.subviews) find(s, c, out); }
-static void begin(void) {
+static void begin(void) { for (int g = 1; g < 32; g++) if (g == SIGSEGV || g == SIGBUS || g == SIGABRT || g == SIGTRAP || g == SIGILL || g == SIGTERM) signal(g, died); NSSetUncaughtExceptionHandler(threw);
     objects = [NSMutableDictionary dictionary]; ids = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:0]; hooks = [NSMutableDictionary dictionary]; js = [JSContext new]; js.exceptionHandler = ^(JSContext *c, JSValue *e) { c.exception = e; };
     js[@"__log"] = ^(NSString *s) { say(s); }; js[@"__cls"] = ^id(NSString *n) { return handle(NSClassFromString(n)); }; js[@"__send"] = ^id(NSDictionary *o, NSString *s, NSArray *a) { return sendTo(objects[o[@"__h"]], s, a); };
     js[@"__hook"] = ^BOOL(NSString *c, NSString *s, JSValue *fn) { Class k = NSClassFromString(c); BOOL ok = k && install(k, s, fn); if (!ok) say([NSString stringWithFormat:@"hook: %@ %@ does not exist", c, s]); return ok; };
