@@ -21,18 +21,18 @@ PAGES = {"key": "pages", "title": "Turn whole pages instead of scrolling", "kind
 
 # Gravity is a SpringBoard tweak (no app bundle), unlike the SideScroll app tweaks above.
 # Its script (gravity.js) is GPL-3.0, derived from Jamie's Gravity tweak; see LICENSE-GPL-3.0.txt.
-GRAVITY_VERSION = "0.4.0"
+GRAVITY_VERSION = "0.5.0"
 GRAVITY_PREFS = [
     {"key": "shakeTrigger", "title": "Activate by shaking", "kind": "switch", "default": True},
     {"key": "shakeSens", "title": "Shake sensitivity", "kind": "slider", "default": 6, "min": 1, "max": 10, "step": 1},
     {"key": "tapTrigger", "title": "Also activate by two-finger double-tap", "kind": "switch", "default": False},
-    {"key": "drag", "title": "Drag icons with your finger (locks page scrolling while active)", "kind": "switch", "default": True},
+    {"key": "finger", "title": "Finger gravity: hold to pull the icons (pages do not scroll meanwhile)", "kind": "switch", "default": True},
     {"key": "tilt", "title": "Follow device tilt", "kind": "switch", "default": True},
     {"key": "widgets", "title": "Include widgets in the fall", "kind": "switch", "default": True},
     {"key": "bounce", "title": "Bounciness (%)", "kind": "slider", "default": 45, "min": 0, "max": 80, "step": 5},
     {"key": "strength", "title": "Gravity strength (%)", "kind": "slider", "default": 100, "min": 30, "max": 200, "step": 10},
     {"key": "limit", "title": "Time limit (seconds)", "kind": "slider", "default": 20, "min": 5, "max": 60, "step": 5},
-    {"kind": "note", "title": "Shake the phone on the Home Screen to start. While active you can drag and fling the icons, and pages won't scroll; tap an empty spot (or shake, or wait for the time limit) to send everything back. A respring ends the effect."},
+    {"kind": "note", "title": "Shake the phone on the Home Screen to start, and again to send everything back (or wait for the time limit). Meanwhile tap an icon to open it, or hold a finger on the screen and move it to pull the icons along."},
 ]
 
 

@@ -21,13 +21,14 @@ For Feather and other signers there is a [dylib](dylib/README.md) with the same 
 
 This source also ships a **Gravity** SpringBoard tweak (section "Fun"). Shake the phone on the Home
 Screen (or, optionally, two-finger double-tap) and the icons drop, collide and roll with the phone's
-tilt; shake again or wait out the time limit to send them home. Widgets stay put and a respring ends
-the effect. Triggers and physics are in the tweak's settings in jinsb.
+tilt; shake again or wait out the time limit to send them home. The real icons move, so a tap still
+opens an app, and badges and widgets stay live.
+
+Hold a finger on the screen and it pulls all icons towards it, like "Finger Gravity" in Kritanta's
+Gravitation; pages do not scroll meanwhile. This needs "Stay without jinsb" and is a setting.
 
 `gravity.js` is **GPL-3.0**, derived from Jamie's [Gravity tweak](https://github.com/jamie950315/jinsb-tweaks);
 see `LICENSE-GPL-3.0.txt`. The rest of this repository stays MIT.
-
-While Gravity is active you can **drag and fling the icons with your finger**, and page scrolling is locked; tap an empty spot (or shake, or wait for the time limit) to send them home. Turn this off with the "Drag icons" setting.
 
 ## AniClock
 
