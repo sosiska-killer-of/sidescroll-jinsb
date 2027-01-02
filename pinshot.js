@@ -81,6 +81,28 @@ function pinShot(T) {
   const direction = () => { const o = Number(safely("orientation", () => app().activeInterfaceOrientation())); return o >= 1 && o <= 4 ? o : 1; };
   const forUse = pin => UPRIGHT[pin.turned] ? turnedTo(pin.image, UPRIGHT[pin.turned]) : pin.image;
   const copy = pin => { cls("UIPasteboard").generalPasteboard().setImage_(forUse(pin)); say("Copied"); };
+  // Vision text recognition. performRequests: runs synchronously here; a cropped shot is small, so it is quick.
+  // Returns the text, "" when it found none, or null when Vision is missing or it failed.
+  function recognizeText(image) {
+    const Handler = cls("VNImageRequestHandler"), Request = cls("VNRecognizeTextRequest");
+    if (!Handler || !Request) { log("PinShot: Vision is not available here"); return null; }
+    const req = Request.alloc().init();
+    if (req.respondsToSelector_("setRecognitionLevel:")) req.setRecognitionLevel_(1);              // 1: accurate
+    if (req.respondsToSelector_("setUsesLanguageCorrection:")) req.setUsesLanguageCorrection_(true);
+    const handler = Handler.alloc().initWithCGImage_options_(image.CGImage(), {});
+    if (!handler.performRequests_error_([req], null)) return null;
+    const lines = [];
+    for (const obs of (req.results() || [])) {
+      const top = obs.respondsToSelector_("topCandidates:") && obs.topCandidates_(1), best = top && Number(top.count()) ? top.firstObject() : null, s = best && best.string();
+      if (s) lines.push(String(s));
+    }
+    return lines.join("\n");
+  }
+  function copyText(pin) {
+    const text = safely("ocr", () => recognizeText(forUse(pin)));
+    if (typeof text === "string" && text.trim()) { cls("UIPasteboard").generalPasteboard().setString_(text); say("Copied text"); }
+    else say(text === "" ? "No text found" : "Text recognition unavailable");
+  }
   function save(pin) {                           // the answer comes to pinShotSaved:error:info:
     const image = T.keep(T.unwrap(forUse(pin))), to = T.keep(T.unwrap(target)); pin.saving = [image, to];
     T.C("UIImageWriteToSavedPhotosAlbum", image.p, to.p, T.SEL("pinShotSaved:error:info:"), 0n);
@@ -124,10 +146,10 @@ function pinShot(T) {
   }
   function unpin(p) { if (menu && menu.pin === p) endMenu(); pins.delete(p); dispose(p); }
   function openMenu(p) {
-    endMenu(); const [W, H] = screen(), w = 232, h = 46, [x, y, pw, ph] = p.frame, below = y + ph + 10 + h < H - 24;
+    endMenu(); const [W, H] = screen(), w = 286, h = 46, [x, y, pw, ph] = p.frame, below = y + ph + 10 + h < H - 24;
     const m = menu = { pin: p, acts: [], win: makeWindow([clamp(x + (pw - w) / 2, 8, W - w - 8), below ? y + ph + 10 : Math.max(54, y - h - 10), w, h], LEVEL - 1) };
     const then = fn => () => { endMenu(); fn(p); };
-    m.win.addSubview_(bar(m, [0, 0, w, h], [["doc.on.doc", "Copy", then(copy)], ["square.and.arrow.down", "Save", then(save)], ["square.and.arrow.up", "Share", then(share)], ["xmark", "Close", then(unpin)]]).view);
+    m.win.addSubview_(bar(m, [0, 0, w, h], [["doc.on.doc", "Copy", then(copy)], ["text.viewfinder", "Text", then(copyText)], ["square.and.arrow.down", "Save", then(save)], ["square.and.arrow.up", "Share", then(share)], ["xmark", "Close", then(unpin)]]).view);
     m.win.setHidden_(false); after(6, () => { if (menu === m) endMenu(); });
   }
   function endMenu() { const m = menu; menu = null; dispose(m); }
@@ -149,7 +171,7 @@ function pinShot(T) {
       e.tools = bar(e, [x, 0, w, 48], [["crop", "Crop", tool("crop")], ["pencil.tip", "Draw", tool("pen")], ["arrow.up.right", "Arrow", tool("arrow")], ["rectangle", "Box", tool("box")], ["drop.fill", "Blur", tool("blur")],
         ["circle.fill", "Colour", () => { e.ink = (e.ink + 1) % COLOURS.length; arrange(e); }], ["arrow.uturn.backward", "Undo", () => { const m = e.marks.pop(); if (m) m.remove(); }]]);
       const done = fn => () => { const made = finish(e); closeEditor(); fn(made); };
-      e.actions = bar(e, [x, 0, w, 48], [["pin.fill", "Pin", done(pin)], ["doc.on.doc", "Copy", done(copy)], ["square.and.arrow.down", "Save", done(save)], ["square.and.arrow.up", "Share", done(share)], ["xmark", "Close", closeEditor]]);
+      e.actions = bar(e, [x, 0, w, 48], [["pin.fill", "Pin", done(pin)], ["doc.on.doc", "Copy", done(copy)], ["text.viewfinder", "Text", done(copyText)], ["square.and.arrow.down", "Save", done(save)], ["square.and.arrow.up", "Share", done(share)], ["xmark", "Close", closeEditor]]);
       e.win.addSubview_(e.tools.view); e.win.addSubview_(e.actions.view);
       gesture(e, "UIPanGestureRecognizer", e.win, g => draw(e, g)).setMaximumNumberOfTouches_(1);
       arrange(e); e.win.setHidden_(false); watch();

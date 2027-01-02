@@ -33,7 +33,7 @@ see `LICENSE-GPL-3.0.txt`. The rest of this repository stays MIT.
 ## PinShot
 
 Cropped screenshots that can be pinned above everything (section "Screenshots"). Press the screenshot
-buttons and drag to crop, draw (pen, arrow, box, blur), then pin, copy, save or share. The buttons once
+buttons and drag to crop, draw (pen, arrow, box, blur), recognise the text in the shot, then pin, copy, save or share. The buttons once
 more, and it is an ordinary screenshot. A pin can be dragged, pinched and tapped for its menu; it stays
 until you close it or respring, and is hidden while the phone is locked.
 
