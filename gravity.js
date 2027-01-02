@@ -1,22 +1,25 @@
-// Gravity for jinsb — GPL-3.0.
+// Gravity for jinsb — GPL-3.0; see LICENSE-GPL-3.0.txt. The rest of this repository remains MIT.
 // Derived from Jamie's "Gravity" tweak (https://github.com/jamie950315/jinsb-tweaks), GPL-3.0.
-// Additions (MIT-compatible originals): shake-to-activate, and an interactive mode where, while
-// active, page scrolling is blocked and you can drag/fling the icons with your finger.
-// This file is GPL-3.0; see LICENSE-GPL-3.0.txt. The rest of this repository remains MIT.
-const VERSION = "0.4.0";
+// How the finger works follows "Finger Gravity" of Kritanta's Gravitation (the idea; the code is new).
+//
+// The physics moves SpringBoard's own icon views, not pictures of them: they can still be tapped, and badges, the clock,
+// the calendar and widgets stay live. Nothing is added to the page; the end puts every icon back and lets the page lay out.
+const VERSION = "0.5.0";
 const TARGET_CLS = "SBReachabilityTestRecipe", TARGET_SEL = "handleVolumeIncrease";
-const OVERLAY_CLS = "JSBGravityTouchOverlay";
+const FINGER_CLS = "SideScrollGravityFinger", FINGER_SEL = "gravityFinger:";
+const HOLD = 0.12;                               // seconds: a shorter touch is a tap, and opens the app
+const PULL = 100, PULL_RADIUS = 100;             // the field at the finger, as strong as the original's
 const has = (o, s) => !!o && !!o.respondsToSelector_(s);
 const ask = (o, s) => has(o, s) ? o[s]() : null;
 const shared = n => { const c = cls(n); return c ? c.sharedInstance() : null; };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const sameObj = (a, b) => !!a && !!b && (a === b || (has(a, "isEqual:") && !!a.isEqual_(b)));
 const numPref = (k, d, lo, hi) => { const v = Number(pref(k)); return Number.isFinite(v) ? clamp(v, lo, hi) : d; };
-const safely = (tag, fn) => { try { return fn(); } catch (e) { log("Gravity:", tag, String(e)); } };
-const canInteract = () => typeof newClass === "function";
+const safely = (what, fn) => { try { return fn(); } catch (e) { log("Gravity:", what, String(e)); return null; } };
 const cfg = () => ({
   tilt: pref("tilt") !== false,
-  drag: pref("drag") !== false,
+  finger: pref("finger") !== false,
+  widgets: pref("widgets") !== false,
   bounce: numPref("bounce", 45, 0, 80) / 100,
   strength: numPref("strength", 100, 30, 200) / 100,
   limit: numPref("limit", 20, 5, 60),
@@ -24,8 +27,9 @@ const cfg = () => ({
 
 let on = true, ready = false, hooked = false, active = false, ending = false, triggerQueued = false;
 let runId = 0, ticks = 0, startedAt = 0, stopTimer = null, motion = null, lastG = null;
-let target = null, recognizer = null, hostView = null, overlay = null, overlayWin = null, overlayClass = null;
-let session = null, hiddenViews = [];
+let target = null, recognizer = null, hostView = null, session = null, layoutHooked = false;
+let finger = null, fingerTarget = null, fingerHost = null;
+// Shake trigger: a dedicated accelerometer manager that runs whenever the tweak is applied.
 let shakeMotion = null, shakeTimer = null, lastShakeAt = 0;
 
 function homeWindow() {
@@ -41,7 +45,6 @@ function rootFolder() {
   const mgr = ask(shared("SBIconController"), "iconManager");
   return mgr ? ask(mgr, "rootFolderController") : null;
 }
-function currentList() { const rf = rootFolder(); return rf ? ask(rf, "currentIconListView") : null; }
 function isHomeClear(win, rf) {
   if (!win || !rf || ask(win, "isHidden")) return false;
   const lock = shared("SBLockScreenManager");
@@ -71,145 +74,89 @@ function bottomInset(win) {
   return top > h * 0.5 && top < h ? h - top : 0;
 }
 
-// --- Finger dragging -----------------------------------------------------
-// The overlay is a UIView subclass (via newClass) that reports touches here. A touch near an icon
-// attaches it to the finger with a UIAttachmentBehavior; releasing keeps whatever velocity the
-// physics gave it. A tap on empty space ends the effect.
-function touchPoint(touches) {
-  const t = touches && has(touches, "anyObject") && touches.anyObject();
-  return t && has(t, "locationInView:") ? t.locationInView_(overlay) : null;
+// ---------------- the finger ----------------
+// A finger that stays on the screen pulls all icons towards it. A long press that begins after HOLD seconds, however far the
+// finger has moved by then, leaves a quick tap to the icon below and takes everything else.
+function fingerMoved(g) {
+  const s = session; if (!active || !s) return;
+  const state = Number(g.state());               // 1 began, 2 changed, 3 and above: over
+  if (state > 2) return dropField(s);
+  const p = g.locationInView_(s.list);
+  if (s.field) { s.field.setPosition_(p); return; }
+  const f = cls("UIFieldBehavior").radialGravityFieldWithPosition_(p);
+  f.setRegion_(cls("UIRegion").infiniteRegion()); f.setStrength_(PULL); f.setMinimumRadius_(PULL_RADIUS);
+  for (const it of s.items) f.addItem_(it.view);
+  s.field = f; s.animator.addBehavior_(f);
 }
-function grabAt(p) {
-  const s = session; if (!s || !p) return;
-  s.touchStart = p; s.touchMoved = 0; s.wasGrab = false;
-  if (s.dragAttach) { try { s.animator.removeBehavior_(s.dragAttach); } catch (e) {} s.dragAttach = null; }
-  let best = null, bestd = 1e9;
-  for (const it of s.items) { const c = it.view.center(); const d = Math.hypot(c[0] - p[0], c[1] - p[1]); if (d < bestd) { bestd = d; best = it; } }
-  if (best && bestd <= 78) {
-    const at = cls("UIAttachmentBehavior").alloc().initWithItem_attachedToAnchor_(best.view, p);
-    if (has(at, "setDamping:")) at.setDamping_(0.55);
-    if (has(at, "setFrequency:")) at.setFrequency_(2.8);
-    if (has(at, "setLength:")) at.setLength_(0);
-    s.animator.addBehavior_(at); s.dragAttach = at; s.wasGrab = true;
+function dropField(s) { const f = s.field; s.field = null; if (f) safely("field", () => s.animator.removeBehavior_(f)); }
+function listenToFinger(win) {
+  if (typeof newClass !== "function") { log('Gravity: the finger needs jinsb 2.4.0 or later with "Stay without jinsb" on'); return; }
+  if (!fingerTarget) fingerTarget = newClass(FINGER_CLS, "NSObject", { [FINGER_SEL]: ["v24@0:8@16", (self, orig, g) => { safely("finger", () => fingerMoved(g)); }] }).alloc().init();
+  if (!finger) {
+    finger = cls("UILongPressGestureRecognizer").alloc().initWithTarget_action_(fingerTarget, FINGER_SEL);
+    finger.setMinimumPressDuration_(HOLD); finger.setAllowableMovement_(10000);
+  }
+  if (!sameObj(fingerHost, win)) { if (fingerHost) fingerHost.removeGestureRecognizer_(finger); win.addGestureRecognizer_(finger); fingerHost = win; }
+  finger.setEnabled_(true);
+}
+
+// Pages, and the swipe down to Search, would take the finger first. What is switched off here is noted in s.locked.
+function lockScrolling(s) {
+  for (let v = s.list; v; v = ask(v, "superview")) {
+    if (v.isKindOfClass_(cls("UIScrollView")) && v.isScrollEnabled()) { v.setScrollEnabled_(false); s.locked.push(() => v.setScrollEnabled_(true)); }
+    for (const g of v.gestureRecognizers() || [])
+      if (g.isKindOfClass_(cls("UIPanGestureRecognizer")) && g.isEnabled()) { g.setEnabled_(false); s.locked.push(() => g.setEnabled_(true)); }
   }
 }
-function dragTo(p) {
-  const s = session; if (!s || !p) return;
-  if (s.touchStart) s.touchMoved = Math.max(s.touchMoved || 0, Math.hypot(p[0] - s.touchStart[0], p[1] - s.touchStart[1]));
-  if (s.dragAttach && has(s.dragAttach, "setAnchorPoint:")) s.dragAttach.setAnchorPoint_(p);
-}
-function releaseTouch() {
-  const s = session; if (!s) return;
-  if (s.dragAttach) { try { s.animator.removeBehavior_(s.dragAttach); } catch (e) {} s.dragAttach = null; }
-  const moved = s.touchMoved || 0, wasGrab = s.wasGrab;
-  s.touchStart = null; s.touchMoved = 0; s.wasGrab = false;
-  // Tap on empty space (nothing grabbed, barely moved) = send the icons home.
-  if (!wasGrab && moved < 12) after(0, () => { if (active) stopGravity(false); });
-}
-function ensureOverlayClass() {
-  if (overlayClass || !canInteract()) return overlayClass;
-  const route = (kind, touches) => { if (active && session && overlay) safely("touch", () => {
-    const p = touchPoint(touches);
-    if (kind === "began") grabAt(p); else if (kind === "moved") dragTo(p); else releaseTouch();
-  }); };
-  overlayClass = newClass(OVERLAY_CLS, "UIView", {
-    "touchesBegan:withEvent:": (self, _cmd, touches) => route("began", touches),
-    "touchesMoved:withEvent:": (self, _cmd, touches) => route("moved", touches),
-    "touchesEnded:withEvent:": (self, _cmd, touches) => route("ended", touches),
-    "touchesCancelled:withEvent:": (self, _cmd, touches) => route("ended", touches),
-  });
-  return overlayClass;
-}
 
-function clearOverlay() {
-  if (!overlay) return;
-  for (const v of overlay.subviews()) v.removeFromSuperview();
-  overlay.setUserInteractionEnabled_(false);
-  overlay.setHidden_(true);
+// ---------------- start ----------------
+// Where the icons may go, as insets of the list: on the screen, below the status bar, above the dock - and inside the list,
+// because an icon outside of it could not be tapped.
+function edges(win, list) {
+  const [, , W, H] = win.bounds(), [x, y, w, h] = list.convertRect_toView_(list.bounds(), win);
+  const top = has(win, "safeAreaInsets") ? Math.max(0, win.safeAreaInsets()[0] - 8) : 0;
+  return [top - y, -x, y + h - (H - bottomInset(win)), x + w - W].map(v => Math.max(0, v));
 }
-function getOverlay(win) {
-  if (!overlay || !sameObj(overlayWin, win)) {
-    if (overlay) { try { overlay.removeFromSuperview(); } catch (e) {} }
-    const C = ensureOverlayClass();
-    overlay = (C ? cls(OVERLAY_CLS) : cls("UIView")).alloc().initWithFrame_(win.bounds());
-    overlay.setUserInteractionEnabled_(false); overlay.setClipsToBounds_(false); overlay.setOpaque_(false); overlay.setHidden_(true);
-    win.addSubview_(overlay); whenGone(overlay, "setHidden:", 1); overlayWin = win;
-  } else { overlay.setFrame_(win.bounds()); clearOverlay(); win.bringSubviewToFront_(overlay); }
-  return overlay;
+function keepLayoutAway() {                      // SpringBoard would put the icons back into the grid in the middle of it
+  if (layoutHooked) return;
+  layoutHooked = hook("SBIconListView", "layoutIconsNow", (self, orig) => active && session && sameObj(self, session.list) ? undefined : orig());
 }
-
-// Restore the real icons and nudge SpringBoard to re-lay-them-out, so they are not left blank/stale.
-function restoreHidden() {
-  const views = hiddenViews; hiddenViews = [];
-  for (const v of views) { try { v.setHidden_(false); } catch (e) {} }
-  const list = currentList();
-  if (list) { if (has(list, "setNeedsLayout")) list.setNeedsLayout(); if (has(list, "layoutIfNeeded")) list.layoutIfNeeded(); }
-}
-
 function startGravity() {
   if (!on || active || ending) return;
   const win = homeWindow(), rf = rootFolder();
   if (!isHomeClear(win, rf)) return;
-  const list = ask(rf, "currentIconListView");
+  const list = ask(rf, "currentIconListView"), c = cfg(), items = [];
   if (!list || ask(list, "isHidden")) return;
-  const wantWidgets = pref("widgets") !== false;
-  const entries = [];
   for (const v of list.subviews()) {
-    if (ask(v, "isHidden") || v.alpha() < 0.05) continue;
-    const f = v.frame();
-    if (f[2] < 10 || f[3] < 10) continue;
-    const ic = ask(v, "icon");
-    const isWidget = !!(ic && ask(ic, "isWidgetIcon"));
-    if (isWidget && !wantWidgets) continue;
-    entries.push({ v, f, isWidget });
+    if (!v.isKindOfClass_(cls("SBIconView")) || ask(v, "isHidden") || v.alpha() < 0.05) continue;
+    const b = v.bounds(), icon = ask(v, "icon");
+    if (b[2] < 10 || b[3] < 10 || (!c.widgets && icon && ask(icon, "isWidgetIcon"))) continue;
+    items.push({ view: v, center: v.center(), transform: v.transform() });
   }
-  if (!entries.length) return;
+  if (!items.length) return;
 
-  const c = cfg(), ov = getOverlay(win), snaps = [], srcIcons = [];
-  for (const e of entries) {
-    const img = e.isWidget ? null : (ask(e.v, "_iconImageView") || ask(e.v, "iconImageView"));
-    const snapSrc = img || e.v;
-    const snap = has(snapSrc, "snapshotViewAfterScreenUpdates:") ? snapSrc.snapshotViewAfterScreenUpdates_(!!e.isWidget) : null;
-    if (!snap) continue;
-    const rect = img ? img.convertRect_toView_(img.bounds(), win) : list.convertRect_toView_(e.f, win);
-    snap.setFrame_(rect);
-    snap.setUserInteractionEnabled_(false);
-    ov.addSubview_(snap);
-    snaps.push({ view: snap, center: [rect[0] + rect[2] / 2, rect[1] + rect[3] / 2] });
-    srcIcons.push(e.v);
-  }
-  if (!snaps.length) return;
-
+  const s = session = { id: ++runId, win, rf, list, items, locked: [], field: null, animator: null, gravity: null, page: ask(rf, "currentPageIndex"), limit: c.limit, strength: c.strength, tilt: c.tilt };
   try {
-    ov.setHidden_(false);
-    // Interactive: capture touches (blocks page scrolling) and enable finger dragging.
-    ov.setUserInteractionEnabled_(!!(c.drag && canInteract()));
-    const views = snaps.map(it => it.view), anim = cls("UIDynamicAnimator").alloc().initWithReferenceView_(ov);
-    const grav = cls("UIGravityBehavior").alloc().initWithItems_(views), col = cls("UICollisionBehavior").alloc().initWithItems_(views);
-    const body = cls("UIDynamicItemBehavior").alloc().initWithItems_(views);
-    const tInset = has(win, "safeAreaInsets") ? Math.max(0, win.safeAreaInsets()[0] - 8) : 0;
-    grav.setGravityDirection_([0, c.strength]);
-    col.setTranslatesReferenceBoundsIntoBoundaryWithInsets_([tInset, 0, bottomInset(win), 0]);
+    keepLayoutAway();
+    active = true; ticks = 0; startedAt = Date.now(); lastG = [0, c.strength];
+    const all = items.map(it => it.view);
+    s.animator = cls("UIDynamicAnimator").alloc().initWithReferenceView_(list);
+    s.gravity = cls("UIGravityBehavior").alloc().initWithItems_(all);
+    const col = cls("UICollisionBehavior").alloc().initWithItems_(all), body = cls("UIDynamicItemBehavior").alloc().initWithItems_(all);
+    s.gravity.setGravityDirection_([0, c.strength]);
+    col.setTranslatesReferenceBoundsIntoBoundaryWithInsets_(edges(win, list));
     body.setElasticity_(c.bounce); body.setFriction_(0.35); body.setResistance_(0.08);
     body.setAngularResistance_(0.12); body.setAllowsRotation_(true);
-    anim.addBehavior_(grav); anim.addBehavior_(col); anim.addBehavior_(body);
-
-    for (const it of snaps) {
-      body.addLinearVelocity_forItem_([(Math.random() - 0.5) * 180, -Math.random() * 140], it.view);
-      body.addAngularVelocity_forItem_((Math.random() - 0.5) * 4.5, it.view);
+    s.animator.addBehavior_(s.gravity); s.animator.addBehavior_(col); s.animator.addBehavior_(body);
+    // Small random push and spin so the icons peel loose rather than dropping flat.
+    for (const v of all) {
+      body.addLinearVelocity_forItem_([(Math.random() - 0.5) * 180, -Math.random() * 140], v);
+      body.addAngularVelocity_forItem_((Math.random() - 0.5) * 4.5, v);
     }
-
-    for (const v of srcIcons) { whenGone(v, "setHidden:", 0); hiddenViews.push(v); v.setHidden_(true); }
-    runId += 1; active = true; ticks = 0; startedAt = Date.now(); lastG = [0, c.strength];
-    session = { id: runId, win, rf, animator: anim, gravity: grav, body: body, items: snaps,
-      page: ask(rf, "currentPageIndex"), limit: c.limit, strength: c.strength, tilt: c.tilt,
-      dragAttach: null, touchStart: null, touchMoved: 0, wasGrab: false };
+    if (c.finger) { lockScrolling(s); safely("finger", () => listenToFinger(win)); }
     startMotion(c.tilt);
-    startLoop(runId);
-  } catch (e) {
-    stopGravity(true);
-    throw e;
-  }
+    startLoop(s.id);
+  } catch (e) { log("Gravity: start", String(e)); stopGravity(true); }
 }
 
 function startMotion(wantTilt) {
@@ -252,24 +199,24 @@ function pollTilt(s) {
   if (!s.tilt || !motion) return;
   const dm = ask(motion, "deviceMotion"), g = dm && ask(dm, "gravity");
   if (!g || g.length < 2) return;
-  const nx = g[0] * s.strength, ny = -g[1] * s.strength;
+  const nx = g[0] * s.strength, ny = -g[1] * s.strength; // CoreMotion +y is up, UIKit +y is down
   if (!lastG || Math.hypot(nx - lastG[0], ny - lastG[1]) > 0.04) { lastG = [nx, ny]; s.gravity.setGravityDirection_([nx, ny]); }
 }
 function startLoop(id) {
   stopLoop();
   stopTimer = every(0.125, () => {
     try {
-      if (!active || !session || session.id !== id) return stopLoop();
+      const s = session;
+      if (!active || !s || s.id !== id) return stopLoop();
       if (!on) return stopGravity(true);
-      if ((Date.now() - startedAt) / 1000 >= session.limit) return stopGravity(false);
-      pollTilt(session);
-      // Don't bail just because the page index "changed" while we hold touches still; only bail if
-      // the home environment is genuinely gone (an app opened, folder, switcher, lock).
-      if (++ticks % 4 === 0 && !isHomeClear(session.win, session.rf)) stopGravity(true);
+      if (!s.field && (Date.now() - startedAt) / 1000 >= s.limit) return stopGravity(false);      // (not out of the user's hand)
+      pollTilt(s);
+      if (++ticks % 4 === 0 && (!isHomeClear(s.win, s.rf) || ask(s.rf, "currentPageIndex") !== s.page)) stopGravity(true);
     } catch (e) { log("Gravity: loop", String(e)); stopGravity(true); }
   });
 }
 
+// ---------------- and back ----------------
 function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
 function springAnim(key, from, to) {
   const anim = cls("CASpringAnimation").animationWithKeyPath_(key);
@@ -280,55 +227,31 @@ function springAnim(key, from, to) {
   anim.setDuration_(Number.isFinite(d) && d > 0 ? d : 0.6);
   return anim;
 }
-function springBack(s, done) {
-  const springCls = cls("CASpringAnimation"), nsVal = cls("NSValue");
-  let maxDur = 0.55;
-  for (const it of s.items) {
-    const v = it.view, fromPos = v.center(), tr = v.transform(), layer = v.layer();
-    const fromAng = wrapAngle(Math.atan2(tr[1], tr[0]));
-    v.setCenter_(it.center);
-    v.setTransform_([1, 0, 0, 1, 0, 0]);
-    if (springCls && nsVal && layer) {
-      const pa = springAnim("position", nsVal.valueWithCGPoint_(fromPos), nsVal.valueWithCGPoint_(it.center));
-      layer.addAnimation_forKey_(pa, "gravityPos");
-      if (pa.duration() > maxDur) maxDur = pa.duration();
-      if (Math.abs(fromAng) > 0.005) {
-        const ra = springAnim("transform.rotation.z", fromAng, 0);
-        layer.addAnimation_forKey_(ra, "gravityRot");
-        if (ra.duration() > maxDur) maxDur = ra.duration();
-      }
-    }
-  }
-  after(Math.min(maxDur, 1.2) + 0.04, done);
+function goHome(it, animated) {                  // returns how long it takes
+  const v = it.view, from = v.center(), tr = v.transform(), layer = v.layer();
+  v.setTransform_(it.transform); v.setCenter_(it.center);
+  if (!animated) { layer.removeAnimationForKey_("gravityPos"); layer.removeAnimationForKey_("gravityRot"); return 0; }
+  const point = p => cls("NSValue").valueWithCGPoint_(p), pa = springAnim("position", point(from), point(it.center));
+  let seconds = Number(pa.duration()); layer.addAnimation_forKey_(pa, "gravityPos");
+  const angle = wrapAngle(Math.atan2(tr[1], tr[0]));
+  if (Math.abs(angle) > 0.005) { const ra = springAnim("transform.rotation.z", angle, 0); layer.addAnimation_forKey_(ra, "gravityRot"); seconds = Math.max(seconds, Number(ra.duration())); }
+  return seconds;
 }
-
+function layOut(list) { if (has(list, "setIconsNeedLayout")) list.setIconsNeedLayout(); if (has(list, "layoutIconsNow")) list.layoutIconsNow(); }
+// Each step on its own: whatever fails, the pages scroll again and every icon goes home.
 function stopGravity(instant) {
   const s = session;
-  stopLoop(); stopMotion();
+  stopLoop(); safely("motion", stopMotion);
   active = false; session = null; lastG = null;
-  // Stop eating touches immediately so apps are tappable again even if cleanup lags.
-  if (overlay) { try { overlay.setUserInteractionEnabled_(false); } catch (e) {} }
-  if (s) {
-    if (s.dragAttach) { try { s.animator.removeBehavior_(s.dragAttach); } catch (e) {} }
-    try { s.animator.removeAllBehaviors(); } catch (e) {}
-  }
-  if (instant || !s) {
-    if (instant) { runId += 1; restoreHidden(); try { clearOverlay(); } catch (e) {} ending = false; }
-    return;
-  }
-  const id = s.id;
+  if (finger) safely("finger", () => finger.setEnabled_(false));
+  if (!s) return;
+  if (s.animator) safely("animator", () => s.animator.removeAllBehaviors());
+  for (const unlock of s.locked) safely("unlock", unlock);
+  let seconds = 0;
+  for (const it of s.items) seconds = Math.max(seconds, safely("home", () => goHome(it, !instant)) || 0);
+  if (instant) { safely("layout", () => layOut(s.list)); return; }
   ending = true;
-  // Guaranteed cleanup even if the spring callback never runs.
-  after(1.8, () => { if (ending) safely("safety", () => { restoreHidden(); clearOverlay(); ending = false; }); });
-  springBack(s, () => {
-    try {
-      restoreHidden();
-      after(0.05, () => { try { clearOverlay(); } catch (e) {} ending = false; });
-    } catch (e) {
-      log("Gravity: cleanup", String(e));
-      restoreHidden(); try { clearOverlay(); } catch (_) {} ending = false;
-    }
-  });
+  after(Math.min(seconds, 1.2) + 0.05, () => { ending = false; safely("layout", () => layOut(s.list)); });
 }
 
 function toggle() { if (on) { if (active) stopGravity(false); else startGravity(); } }
@@ -371,7 +294,7 @@ function apply() {
       if (!attachRecognizer()) return after(1, () => { if (on) apply(); });
     } else { detachRecognizer(); }
     if (wantShake) startShakeMonitor(); else stopShakeMonitor();
-    if (!ready) { ready = true; log("Gravity", VERSION, canInteract() ? "ready (interactive)" : "ready", "drag=" + (pref("drag") !== false)); }
+    if (!ready) { ready = true; log("Gravity", VERSION, "ready"); }
   } catch (e) { log("Gravity:", String(e)); stopGravity(true); }
 }
 
