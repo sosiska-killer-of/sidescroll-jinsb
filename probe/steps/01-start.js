@@ -90,10 +90,10 @@ function mitsuha(T) {
     paint(p); const rest = { bands: [0, 0, 0, 0, 0, 0], made: new Map() }; for (const l of p.layers) l.put(rest);
   }
   const draw = p => { for (const l of p.layers) { const then = past[l.lag]; if (then) l.put(then); } };
-  const fade = (p, to) => { if (p.opacity !== to) { p.opacity = to; p.root.setOpacity_(to); } };
+  const fade = (p, to) => { if (to) to = set.colours === "Siri" ? set.alpha : 1; if (p.opacity !== to) { p.opacity = to; p.root.setOpacity_(to); } };       // Siri's colours are mixed first: where all three meet it is white
   function paint(p) {
     const own = set.colours === "Custom" ? rgb(set.hex) || [1, 1, 1] : colour || [0.75, 0.75, 0.8];
-    p.layers.forEach((l, i) => { const c = set.colours === "Siri" ? SIRI[(l.lag / LAG) % 3] : own; l.paint(cls("UIColor").colorWithRed_green_blue_alpha_(c[0], c[1], c[2], set.alpha).CGColor()); });
+    p.layers.forEach((l, i) => { const c = set.colours === "Siri" ? SIRI[(l.lag / LAG) % 3] : own; l.paint(cls("UIColor").colorWithRed_green_blue_alpha_(c[0], c[1], c[2], set.colours === "Siri" ? 1 : set.alpha).CGColor()); });
   }
 
   // ---------------- the cover ----------------
@@ -106,8 +106,8 @@ function mitsuha(T) {
       const made = cls("MRNowPlayingController").alloc().initWithConfiguration_(c); made.beginLoadingUpdates(); art = made; });
   }
   function average(image) {                      // the picture drawn into one pixel
-    const data = cls("NSMutableData").dataWithLength_(4), space = pointer(T.C("CGColorGetColorSpace", pointer(cls("UIColor").redColor().CGColor()))), ctx = T.C("CGBitmapContextCreate", pointer(data.mutableBytes()), 1n, 1n, 8n, 4n, space, 1n); if (!ctx) throw new Error("no bitmap");
-    T.C("UIGraphicsPushContext", ctx); try { image.drawInRect_([0, 0, 1, 1]); } finally { T.C("UIGraphicsPopContext", 1n); T.C("CGContextRelease", ctx); }
+    const data = cls("NSMutableData").dataWithLength_(4), space = pointer(T.C("CGColorSpaceCreateDeviceRGB", 1n)), ctx = T.C("CGBitmapContextCreate", pointer(data.mutableBytes()), 1n, 1n, 8n, 4n, space, 1n); if (!ctx) throw new Error("no bitmap");       // (the last 1: RGBA)
+    T.C("UIGraphicsPushContext", ctx); try { image.drawInRect_([0, 0, 1, 1]); } finally { T.C("UIGraphicsPopContext", 1n); T.C("CGContextRelease", ctx); T.C("CGColorSpaceRelease", space); }
     const s = String(data.base64EncodedStringWithOptions_(0)), code = c => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".indexOf(c), all = code(s[0]) * 262144 + code(s[1]) * 4096 + code(s[2]) * 64 + code(s[3]);
     return [all >> 16 & 255, all >> 8 & 255, all & 255].map(v => v / 255);
   }
@@ -121,9 +121,9 @@ function mitsuha(T) {
   // ---------------- the places ----------------
   const seen = v => { const w = v && v.window(); return !!w && !w.isHidden(); };
   const controllerOf = v => { let r = v.nextResponder(); for (let i = 0; r && i < 6; i++, r = r.nextResponder()) if (r.isKindOfClass_(cls("UIViewController"))) return r; return null; };
-  function isPlayer(v) {                         // the Live Activity of iOS's own player
-    const host = ask(controllerOf(v), "hostViewController"), d = ask(host, "activitySceneDescriptor"), text = String(ask(host, "activityIdentifier")) + " " + String(d) + " " + String(ask(d, "activityDescriptor") || ask(d, "descriptor"));
-    if (/MediaRemote|NowPlaying/i.test(text)) return true; note("another activity: " + text.slice(0, 300)); return false;
+  function isPlayer(v) {                         // the Live Activity of iOS's own player, whatever app plays
+    const d = ask(ask(ask(controllerOf(v), "hostViewController"), "activitySceneDescriptor"), "activityDescriptor"), owner = String(ask(d, "platterTargetBundleIdentifier"));
+    if (/mediaremote|nowplaying/i.test(owner)) return true; note("another activity: " + owner); return false;
   }
   const places = [
     { name: "card", find: () => { for (const v of views("CSActivityContentView")) if (seen(v) && isPlayer(v)) { let h = v; for (let i = 0; i < 4 && h && kind(h) !== "PLPlatterCustomContentView"; i++) h = h.superview(); h = h && kind(h) === "PLPlatterCustomContentView" ? h : v.superview(); return { host: h, mark: v }; } return null; },
