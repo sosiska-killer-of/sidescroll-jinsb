@@ -1,0 +1,1 @@
+const mm = cls("SBMediaController").sharedInstance(), bb = cls("SBBacklightController").sharedInstanceForMainDisplay(); "playing " + mm.isPlaying() + " pid " + mm.nowPlayingProcessPID() + " lit " + bb.screenIsOn() + "\n" + Object.keys(mm._nowPlayingInfo() || {}).join(" ") + "\n" + wins(17);

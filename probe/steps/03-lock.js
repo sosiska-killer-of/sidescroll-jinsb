@@ -1,0 +1,1 @@
+cls("SBLockScreenManager").sharedInstance().lockUIFromSource_withOptions_(1, null); after(1.5, () => { const b = cls("SBBacklightController"); const i = b.respondsToSelector_("sharedInstanceForMainDisplay") ? b.sharedInstanceForMainDisplay() : b.sharedInstance(); i.turnOnScreenFullyWithBacklightSource_(0); }); "locked";
