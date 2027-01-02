@@ -1,18 +1,22 @@
 // Gravity for jinsb — GPL-3.0.
 // Derived from Jamie's "Gravity" tweak (https://github.com/jamie950315/jinsb-tweaks), GPL-3.0.
-// Addition: shake-to-activate via CMMotionManager accelerometer, selectable alongside or
-// instead of the two-finger double-tap. This file is GPL-3.0; see LICENSE-GPL-3.0.txt.
-// The rest of this repository remains MIT (see LICENSE).
-const VERSION = "0.3.0";
+// Additions (MIT-compatible originals): shake-to-activate, and an interactive mode where, while
+// active, page scrolling is blocked and you can drag/fling the icons with your finger.
+// This file is GPL-3.0; see LICENSE-GPL-3.0.txt. The rest of this repository remains MIT.
+const VERSION = "0.4.0";
 const TARGET_CLS = "SBReachabilityTestRecipe", TARGET_SEL = "handleVolumeIncrease";
+const OVERLAY_CLS = "JSBGravityTouchOverlay";
 const has = (o, s) => !!o && !!o.respondsToSelector_(s);
 const ask = (o, s) => has(o, s) ? o[s]() : null;
 const shared = n => { const c = cls(n); return c ? c.sharedInstance() : null; };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const sameObj = (a, b) => !!a && !!b && (a === b || (has(a, "isEqual:") && !!a.isEqual_(b)));
 const numPref = (k, d, lo, hi) => { const v = Number(pref(k)); return Number.isFinite(v) ? clamp(v, lo, hi) : d; };
+const safely = (tag, fn) => { try { return fn(); } catch (e) { log("Gravity:", tag, String(e)); } };
+const canInteract = () => typeof newClass === "function";
 const cfg = () => ({
   tilt: pref("tilt") !== false,
+  drag: pref("drag") !== false,
   bounce: numPref("bounce", 45, 0, 80) / 100,
   strength: numPref("strength", 100, 30, 200) / 100,
   limit: numPref("limit", 20, 5, 60),
@@ -20,9 +24,8 @@ const cfg = () => ({
 
 let on = true, ready = false, hooked = false, active = false, ending = false, triggerQueued = false;
 let runId = 0, ticks = 0, startedAt = 0, stopTimer = null, motion = null, lastG = null;
-let target = null, recognizer = null, hostView = null, overlay = null, overlayWin = null;
+let target = null, recognizer = null, hostView = null, overlay = null, overlayWin = null, overlayClass = null;
 let session = null, hiddenViews = [];
-// Shake trigger: a dedicated accelerometer manager that runs whenever the tweak is applied.
 let shakeMotion = null, shakeTimer = null, lastShakeAt = 0;
 
 function homeWindow() {
@@ -38,6 +41,7 @@ function rootFolder() {
   const mgr = ask(shared("SBIconController"), "iconManager");
   return mgr ? ask(mgr, "rootFolderController") : null;
 }
+function currentList() { const rf = rootFolder(); return rf ? ask(rf, "currentIconListView") : null; }
 function isHomeClear(win, rf) {
   if (!win || !rf || ask(win, "isHidden")) return false;
   const lock = shared("SBLockScreenManager");
@@ -57,7 +61,6 @@ function isHomeClear(win, rf) {
   return true;
 }
 
-// Stop icons on top of the stock dock; let them reach the bottom edge when Pad Dock's floating dock is showing.
 function bottomInset(win) {
   const h = win.bounds()[3], ctx = contextOf(win);
   const fw = ctx && ask(ask(ctx, "floatingDockController"), "floatingDockWindow");
@@ -68,27 +71,81 @@ function bottomInset(win) {
   return top > h * 0.5 && top < h ? h - top : 0;
 }
 
+// --- Finger dragging -----------------------------------------------------
+// The overlay is a UIView subclass (via newClass) that reports touches here. A touch near an icon
+// attaches it to the finger with a UIAttachmentBehavior; releasing keeps whatever velocity the
+// physics gave it. A tap on empty space ends the effect.
+function touchPoint(touches) {
+  const t = touches && has(touches, "anyObject") && touches.anyObject();
+  return t && has(t, "locationInView:") ? t.locationInView_(overlay) : null;
+}
+function grabAt(p) {
+  const s = session; if (!s || !p) return;
+  s.touchStart = p; s.touchMoved = 0; s.wasGrab = false;
+  if (s.dragAttach) { try { s.animator.removeBehavior_(s.dragAttach); } catch (e) {} s.dragAttach = null; }
+  let best = null, bestd = 1e9;
+  for (const it of s.items) { const c = it.view.center(); const d = Math.hypot(c[0] - p[0], c[1] - p[1]); if (d < bestd) { bestd = d; best = it; } }
+  if (best && bestd <= 78) {
+    const at = cls("UIAttachmentBehavior").alloc().initWithItem_attachedToAnchor_(best.view, p);
+    if (has(at, "setDamping:")) at.setDamping_(0.55);
+    if (has(at, "setFrequency:")) at.setFrequency_(2.8);
+    if (has(at, "setLength:")) at.setLength_(0);
+    s.animator.addBehavior_(at); s.dragAttach = at; s.wasGrab = true;
+  }
+}
+function dragTo(p) {
+  const s = session; if (!s || !p) return;
+  if (s.touchStart) s.touchMoved = Math.max(s.touchMoved || 0, Math.hypot(p[0] - s.touchStart[0], p[1] - s.touchStart[1]));
+  if (s.dragAttach && has(s.dragAttach, "setAnchorPoint:")) s.dragAttach.setAnchorPoint_(p);
+}
+function releaseTouch() {
+  const s = session; if (!s) return;
+  if (s.dragAttach) { try { s.animator.removeBehavior_(s.dragAttach); } catch (e) {} s.dragAttach = null; }
+  const moved = s.touchMoved || 0, wasGrab = s.wasGrab;
+  s.touchStart = null; s.touchMoved = 0; s.wasGrab = false;
+  // Tap on empty space (nothing grabbed, barely moved) = send the icons home.
+  if (!wasGrab && moved < 12) after(0, () => { if (active) stopGravity(false); });
+}
+function ensureOverlayClass() {
+  if (overlayClass || !canInteract()) return overlayClass;
+  const route = (kind, touches) => { if (active && session && overlay) safely("touch", () => {
+    const p = touchPoint(touches);
+    if (kind === "began") grabAt(p); else if (kind === "moved") dragTo(p); else releaseTouch();
+  }); };
+  overlayClass = newClass(OVERLAY_CLS, "UIView", {
+    "touchesBegan:withEvent:": (self, _cmd, touches) => route("began", touches),
+    "touchesMoved:withEvent:": (self, _cmd, touches) => route("moved", touches),
+    "touchesEnded:withEvent:": (self, _cmd, touches) => route("ended", touches),
+    "touchesCancelled:withEvent:": (self, _cmd, touches) => route("ended", touches),
+  });
+  return overlayClass;
+}
+
 function clearOverlay() {
   if (!overlay) return;
   for (const v of overlay.subviews()) v.removeFromSuperview();
+  overlay.setUserInteractionEnabled_(false);
   overlay.setHidden_(true);
 }
-// Reuse one overlay per window because jinsb retains every object passed to whenGone().
 function getOverlay(win) {
-    if (!overlay || !sameObj(overlayWin, win)) {
-      if (overlay) { try { overlay.removeFromSuperview(); } catch (e) {} }
-      overlay = cls("UIView").alloc().initWithFrame_(win.bounds());
-      overlay.setUserInteractionEnabled_(false); overlay.setClipsToBounds_(false); overlay.setOpaque_(false); overlay.setHidden_(true);
-      win.addSubview_(overlay); whenGone(overlay, "setHidden:", 1); overlayWin = win;
-    } else { overlay.setFrame_(win.bounds()); clearOverlay(); win.bringSubviewToFront_(overlay); }
+  if (!overlay || !sameObj(overlayWin, win)) {
+    if (overlay) { try { overlay.removeFromSuperview(); } catch (e) {} }
+    const C = ensureOverlayClass();
+    overlay = (C ? cls(OVERLAY_CLS) : cls("UIView")).alloc().initWithFrame_(win.bounds());
+    overlay.setUserInteractionEnabled_(false); overlay.setClipsToBounds_(false); overlay.setOpaque_(false); overlay.setHidden_(true);
+    win.addSubview_(overlay); whenGone(overlay, "setHidden:", 1); overlayWin = win;
+  } else { overlay.setFrame_(win.bounds()); clearOverlay(); win.bringSubviewToFront_(overlay); }
   return overlay;
 }
 
+// Restore the real icons and nudge SpringBoard to re-lay-them-out, so they are not left blank/stale.
 function restoreHidden() {
-  const views = hiddenViews;
-  hiddenViews = [];
+  const views = hiddenViews; hiddenViews = [];
   for (const v of views) { try { v.setHidden_(false); } catch (e) {} }
+  const list = currentList();
+  if (list) { if (has(list, "setNeedsLayout")) list.setNeedsLayout(); if (has(list, "layoutIfNeeded")) list.layoutIfNeeded(); }
 }
+
 function startGravity() {
   if (!on || active || ending) return;
   const win = homeWindow(), rf = rootFolder();
@@ -103,8 +160,6 @@ function startGravity() {
     if (f[2] < 10 || f[3] < 10) continue;
     const ic = ask(v, "icon");
     const isWidget = !!(ic && ask(ic, "isWidgetIcon"));
-    // Widgets are hosted views: snapshotViewAfterScreenUpdates:NO returns blank, so they are
-    // captured with afterScreenUpdates:YES below. The "widgets" pref leaves them in place when off.
     if (isWidget && !wantWidgets) continue;
     entries.push({ v, f, isWidget });
   }
@@ -112,8 +167,6 @@ function startGravity() {
 
   const c = cfg(), ov = getOverlay(win), snaps = [], srcIcons = [];
   for (const e of entries) {
-    // Snapshot the icon image view so labels below SBIconView.bounds are not clipped mid-glyph.
-    // Widgets have no image view and need a screen-updated snapshot to capture their hosted content.
     const img = e.isWidget ? null : (ask(e.v, "_iconImageView") || ask(e.v, "iconImageView"));
     const snapSrc = img || e.v;
     const snap = has(snapSrc, "snapshotViewAfterScreenUpdates:") ? snapSrc.snapshotViewAfterScreenUpdates_(!!e.isWidget) : null;
@@ -129,6 +182,8 @@ function startGravity() {
 
   try {
     ov.setHidden_(false);
+    // Interactive: capture touches (blocks page scrolling) and enable finger dragging.
+    ov.setUserInteractionEnabled_(!!(c.drag && canInteract()));
     const views = snaps.map(it => it.view), anim = cls("UIDynamicAnimator").alloc().initWithReferenceView_(ov);
     const grav = cls("UIGravityBehavior").alloc().initWithItems_(views), col = cls("UICollisionBehavior").alloc().initWithItems_(views);
     const body = cls("UIDynamicItemBehavior").alloc().initWithItems_(views);
@@ -139,19 +194,16 @@ function startGravity() {
     body.setAngularResistance_(0.12); body.setAllowsRotation_(true);
     anim.addBehavior_(grav); anim.addBehavior_(col); anim.addBehavior_(body);
 
-    // Small random push and spin so the icons peel loose rather than dropping flat.
     for (const it of snaps) {
       body.addLinearVelocity_forItem_([(Math.random() - 0.5) * 180, -Math.random() * 140], it.view);
       body.addAngularVelocity_forItem_((Math.random() - 0.5) * 4.5, it.view);
     }
 
-    for (const v of srcIcons) {
-      whenGone(v, "setHidden:", 0);
-      hiddenViews.push(v);
-      v.setHidden_(true);
-    }
+    for (const v of srcIcons) { whenGone(v, "setHidden:", 0); hiddenViews.push(v); v.setHidden_(true); }
     runId += 1; active = true; ticks = 0; startedAt = Date.now(); lastG = [0, c.strength];
-    session = { id: runId, win, rf, animator: anim, gravity: grav, items: snaps, page: ask(rf, "currentPageIndex"), limit: c.limit, strength: c.strength, tilt: c.tilt };
+    session = { id: runId, win, rf, animator: anim, gravity: grav, body: body, items: snaps,
+      page: ask(rf, "currentPageIndex"), limit: c.limit, strength: c.strength, tilt: c.tilt,
+      dragAttach: null, touchStart: null, touchMoved: 0, wasGrab: false };
     startMotion(c.tilt);
     startLoop(runId);
   } catch (e) {
@@ -169,14 +221,8 @@ function startMotion(wantTilt) {
   motion.setDeviceMotionUpdateInterval_(0.125);
   motion.startDeviceMotionUpdates();
 }
-function stopMotion() {
-  if (motion && has(motion, "isDeviceMotionActive") && motion.isDeviceMotionActive()) motion.stopDeviceMotionUpdates();
-}
+function stopMotion() { if (motion && has(motion, "isDeviceMotionActive") && motion.isDeviceMotionActive()) motion.stopDeviceMotionUpdates(); }
 
-// --- Shake trigger -------------------------------------------------------
-// Raw accelerometer magnitude rests near 1.0 g in any orientation and spikes past ~2 g on a
-// deliberate shake. Higher sensitivity => lower threshold. Kept separate from the tilt manager
-// (which reads deviceMotion gravity) so the two never fight over one motion feed.
 function shakeThreshold() { return 3.0 - numPref("shakeSens", 6, 1, 10) * 0.15; }
 function startShakeMonitor() {
   if (shakeTimer) return;
@@ -206,11 +252,8 @@ function pollTilt(s) {
   if (!s.tilt || !motion) return;
   const dm = ask(motion, "deviceMotion"), g = dm && ask(dm, "gravity");
   if (!g || g.length < 2) return;
-  const nx = g[0] * s.strength, ny = -g[1] * s.strength; // CoreMotion +y is up, UIKit +y is down
-  if (!lastG || Math.hypot(nx - lastG[0], ny - lastG[1]) > 0.04) {
-    lastG = [nx, ny];
-    s.gravity.setGravityDirection_([nx, ny]);
-  }
+  const nx = g[0] * s.strength, ny = -g[1] * s.strength;
+  if (!lastG || Math.hypot(nx - lastG[0], ny - lastG[1]) > 0.04) { lastG = [nx, ny]; s.gravity.setGravityDirection_([nx, ny]); }
 }
 function startLoop(id) {
   stopLoop();
@@ -220,8 +263,9 @@ function startLoop(id) {
       if (!on) return stopGravity(true);
       if ((Date.now() - startedAt) / 1000 >= session.limit) return stopGravity(false);
       pollTilt(session);
-      if (++ticks % 4 === 0 && (!isHomeClear(session.win, session.rf) || ask(session.rf, "currentPageIndex") !== session.page))
-        stopGravity(true);
+      // Don't bail just because the page index "changed" while we hold touches still; only bail if
+      // the home environment is genuinely gone (an app opened, folder, switcher, lock).
+      if (++ticks % 4 === 0 && !isHomeClear(session.win, session.rf)) stopGravity(true);
     } catch (e) { log("Gravity: loop", String(e)); stopGravity(true); }
   });
 }
@@ -262,30 +306,27 @@ function stopGravity(instant) {
   const s = session;
   stopLoop(); stopMotion();
   active = false; session = null; lastG = null;
-  if (s) { try { s.animator.removeAllBehaviors(); } catch (e) {} }
+  // Stop eating touches immediately so apps are tappable again even if cleanup lags.
+  if (overlay) { try { overlay.setUserInteractionEnabled_(false); } catch (e) {} }
+  if (s) {
+    if (s.dragAttach) { try { s.animator.removeBehavior_(s.dragAttach); } catch (e) {} }
+    try { s.animator.removeAllBehaviors(); } catch (e) {}
+  }
   if (instant || !s) {
-    if (instant) {
-      runId += 1;
-      restoreHidden();
-      try { clearOverlay(); } catch (e) {}
-      ending = false;
-    }
+    if (instant) { runId += 1; restoreHidden(); try { clearOverlay(); } catch (e) {} ending = false; }
     return;
   }
   const id = s.id;
   ending = true;
+  // Guaranteed cleanup even if the spring callback never runs.
+  after(1.8, () => { if (ending) safely("safety", () => { restoreHidden(); clearOverlay(); ending = false; }); });
   springBack(s, () => {
     try {
-      if (runId !== id) return;
       restoreHidden();
-      after(0.05, () => {
-        try { if (runId === id) { clearOverlay(); ending = false; } } catch (e) { ending = false; }
-      });
+      after(0.05, () => { try { clearOverlay(); } catch (e) {} ending = false; });
     } catch (e) {
       log("Gravity: cleanup", String(e));
-      restoreHidden();
-      try { clearOverlay(); } catch (_) {}
-      ending = false;
+      restoreHidden(); try { clearOverlay(); } catch (_) {} ending = false;
     }
   });
 }
@@ -297,10 +338,7 @@ function ensureHook() {
   hooked = hook(TARGET_CLS, TARGET_SEL, () => {
     if (!on || triggerQueued) return;
     triggerQueued = true;
-    after(0.02, () => {
-      triggerQueued = false;
-      try { if (on) toggle(); } catch (e) { log("Gravity: trigger", String(e)); }
-    });
+    after(0.02, () => { triggerQueued = false; try { if (on) toggle(); } catch (e) { log("Gravity: trigger", String(e)); } });
   });
   if (!hooked) log("Gravity: could not hook", TARGET_CLS, TARGET_SEL);
   return hooked;
@@ -328,16 +366,12 @@ function apply() {
     const wantTap = pref("tapTrigger") === true;
     const wantShake = pref("shakeTrigger") !== false;
     if (active) stopGravity(true);
-    // Two-finger double-tap path: needs both the hooked action and the gesture recognizer.
     if (wantTap) {
       if (!ensureHook()) return;
       if (!attachRecognizer()) return after(1, () => { if (on) apply(); });
-    } else {
-      detachRecognizer();
-    }
-    // Shake path calls toggle() directly, so it needs no hook.
+    } else { detachRecognizer(); }
     if (wantShake) startShakeMonitor(); else stopShakeMonitor();
-    if (!ready) { ready = true; log("Gravity", VERSION, "ready"); }
+    if (!ready) { ready = true; log("Gravity", VERSION, canInteract() ? "ready (interactive)" : "ready", "drag=" + (pref("drag") !== false)); }
   } catch (e) { log("Gravity:", String(e)); stopGravity(true); }
 }
 
