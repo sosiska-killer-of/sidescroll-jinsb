@@ -1,1 +1,3 @@
 dylib/out/
+__pycache__/
+*.pyc
